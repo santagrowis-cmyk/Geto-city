@@ -47,13 +47,27 @@ WORK_META: Dict[int, dict] = {
     20: {"key": "dealer_mgr", "title": "🚘 Менеджер автосалона", "kind": "main", "duration": 10, "cd": 12, "stamina": 30, "payout": 10000, "xp": 1500},
 }
 
-ITEM_NAMES = {
+RAW_ITEM_NAMES = {
     "ore": "🪨 Руда",
     "part": "⚙️ Деталь",
     "metal": "🔩 Металлолом",
     "wheat": "🌾 Пшеница",
     "corn": "🌽 Кукуруза",
     "flax": "🌿 Лён",
+}
+
+CRAFTED_ITEM_NAMES = {
+    "alloy": "🛡 Сплав",
+    "bread": "🥖 Крафтовый паёк",
+    "tuning_kit": "🧰 Тюнинг-комплект",
+}
+
+ALL_ITEM_NAMES = {**RAW_ITEM_NAMES, **CRAFTED_ITEM_NAMES}
+
+CRAFT_RECIPES = {
+    "alloy": {"title": "🛡 Сплав", "inputs": {"ore": 2, "metal": 1}, "out_qty": 1},
+    "bread": {"title": "🥖 Крафтовый паёк", "inputs": {"wheat": 2, "corn": 1}, "out_qty": 1},
+    "tuning_kit": {"title": "🧰 Тюнинг-комплект", "inputs": {"part": 2, "flax": 1}, "out_qty": 1},
 }
 
 NPC_BUY_PRICES = {
@@ -73,50 +87,75 @@ TOOL_PRICES = {
     "mythic": 60000,
 }
 
-# Бизнесы: личные (personal) и уникальные 1 на весь сервер (unique)
-BUSINESS_CATALOG = {
+# Обычные (нелимитированные) бизнесы — доступны каждому игроку
+PERSONAL_BIZ = {
     "coffee": {
         "title": "☕ Кофейня",
-        "unique": False,
         "buy_cost": 3000,
         "base_hourly": 350,
-        "desc": "Уютная точка у метро. Стабильный стартовый доход.",
+        "desc": "Нелимитированный бизнес. Почасовой доход и прокачка 0–5 ур.",
     },
     "restaurant": {
         "title": "🍽 Ресторан",
-        "unique": False,
         "buy_cost": 15000,
         "base_hourly": 1600,
-        "desc": "Премиальная кухня города. Высокий почасовой доход.",
+        "desc": "Нелимитированный бизнес. Почасовой доход и прокачка 0–5 ур.",
     },
-    "taxi": {
-        "title": "🚕 Таксопарк",
-        "unique": True,
-        "buy_cost": 45000,
-        "base_hourly": 4500,
-        "desc": "👑 Единственный на сервере! Монополия на перевозки.",
-    },
-    "market": {
-        "title": "🛒 Маркет",
-        "unique": True,
-        "buy_cost": 85000,
-        "base_hourly": 6000,
-        "desc": "👑 Единственный на сервере! +5% комиссии со всех покупок на рынке.",
-    },
+}
+
+# Лимитированные бизнесы — строго 1 владелец на сервер.
+# Прибыль идёт от активности игроков, БЕЗ отъёма денег у новичков/работников.
+LIMITED_BIZ = {
     "casino": {
         "title": "🎰 Казино",
-        "unique": True,
-        "buy_cost": 150000,
-        "base_hourly": 10000,
-        "desc": "👑 Единственное на сервере! Доля 5% с побед игроков в казино.",
+        "buy_cost": 120000,
+        "req_level": 1,
+        "desc": "1 на сервер. Забирает прибыль с проигрышей и комиссий казино.",
     },
     "bank": {
         "title": "🏦 Банк",
-        "unique": True,
-        "buy_cost": 250000,
-        "base_hourly": 18000,
-        "desc": "👑 Единственный на сервере! +1% комиссии с банковских вкладов.",
+        "buy_cost": 180000,
+        "req_level": 1,
+        "desc": "1 на сервер. Забирает 1% с депозита + сверху 1% от суммы депозитов (у игроков не списывается).",
     },
+    "taxi": {
+        "title": "🚕 Таксопарк",
+        "buy_cost": 65000,
+        "req_level": 1,
+        "desc": "1 на сервер. Получает бонус сверху с заказов (у новичков деньги не отнимаются).",
+    },
+    "freight": {
+        "title": "🚛 Грузовой парк (КАМАЗы)",
+        "buy_cost": 95000,
+        "req_level": 10,
+        "desc": "1 на сервер. Получает бонус сверху с заказов дальнобойщиков и аренды КАМАЗов.",
+    },
+    "construction": {
+        "title": "🏗 Строительная компания",
+        "buy_cost": 80000,
+        "req_level": 8,
+        "desc": "1 на сервер (для строителей). Получает бонус сверху со строительных смен.",
+    },
+    "dealership": {
+        "title": "🚘 Автосалон",
+        "buy_cost": 220000,
+        "req_level": 20,
+        "desc": "1 на сервер (высшая работа). Получает бонус сверху с элитных/автосалонных смен.",
+    },
+    "market": {
+        "title": "🛒 Маркет",
+        "buy_cost": 110000,
+        "req_level": 1,
+        "desc": "1 на сервер. Получает 5% комиссии со сделок на рынке.",
+    },
+}
+
+DONATE_ITEMS = {
+    "rub_10k": {"title": "💵 10 000 руб.", "price_usd": 5, "kind": "rub", "val": 10000},
+    "rub_50k": {"title": "💰 50 000 руб.", "price_usd": 20, "kind": "rub", "val": 50000},
+    "food_pack": {"title": "🍔🍖 Набор хавчика (5+5)", "price_usd": 4, "kind": "food", "val": 5},
+    "biz_coffee": {"title": "☕ Купить/апнуть Кофейню", "price_usd": 10, "kind": "personal_biz", "biz_key": "coffee"},
+    "biz_rest": {"title": "🍽 Купить/апнуть Ресторан", "price_usd": 25, "kind": "personal_biz", "biz_key": "restaurant"},
 }
 
 user_work_cd_until: Dict[int, float] = {}
@@ -130,6 +169,9 @@ class GameStates(StatesGroup):
     waiting_bank_amount = State()
     waiting_market_price = State()
     waiting_market_qty = State()
+    waiting_craft_price = State()
+    waiting_craft_qty = State()
+    waiting_limited_sell_price = State()
     waiting_admin_input = State()
 
 
@@ -137,14 +179,32 @@ def xp_needed_for_level(level: int) -> int:
     return 120 + (level - 1) * 140
 
 
-def biz_hourly_for_level(biz_key: str, level: int) -> int:
-    base = BUSINESS_CATALOG[biz_key]["base_hourly"]
+def personal_biz_hourly(biz_key: str, level: int) -> int:
+    base = PERSONAL_BIZ[biz_key]["base_hourly"]
     return int(round(base * (1.0 + level * 0.55)))
 
 
-def biz_upgrade_cost(biz_key: str, current_level: int) -> int:
-    base = BUSINESS_CATALOG[biz_key]["buy_cost"]
-    return int(round(base * (0.7 + current_level * 0.65)))
+def personal_biz_upgrade_cost(biz_key: str, level: int) -> int:
+    base = PERSONAL_BIZ[biz_key]["buy_cost"]
+    return int(round(base * (0.7 + level * 0.65)))
+
+
+def limited_biz_upgrade_cost(biz_key: str, level: int) -> int:
+    base = LIMITED_BIZ[biz_key]["buy_cost"]
+    return int(round(base * (0.5 + level * 0.45)))
+
+
+def _credit_limited_biz(biz_key: str, amount: int) -> None:
+    if amount <= 0:
+        return
+    with db.get_connection() as conn:
+        row = conn.execute("SELECT owner_id FROM unique_businesses WHERE biz_key = ?", (biz_key,)).fetchone()
+        if row and row["owner_id"] is not None:
+            conn.execute(
+                "UPDATE unique_businesses SET accrued = accrued + ? WHERE biz_key = ?",
+                (amount, biz_key),
+            )
+            conn.commit()
 
 
 def text_menu_kb() -> ReplyKeyboardMarkup:
@@ -152,7 +212,8 @@ def text_menu_kb() -> ReplyKeyboardMarkup:
         [KeyboardButton(text="👤 Профиль"), KeyboardButton(text="🛠 Работы")],
         [KeyboardButton(text="🎒 Инвентарь"), KeyboardButton(text="🔧 Инструменты")],
         [KeyboardButton(text="🏢 Бизнесы"), KeyboardButton(text="🏦 Банк")],
-        [KeyboardButton(text="🛒 Рынок"), KeyboardButton(text="🎰 Казино")],
+        [KeyboardButton(text="🛒 Рынок"), KeyboardButton(text="💎 Крафт-рынок")],
+        [KeyboardButton(text="🎰 Казино"), KeyboardButton(text="💵 Донат")],
         [KeyboardButton(text="📋 Меню"), KeyboardButton(text="⚙️ Админ")],
     ]
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
@@ -163,15 +224,16 @@ def _render_text_menu() -> str:
         "┏━━━━━━━━━━━━━━━━━━━━━━┓\n"
         "   🏙 <b>GETO CITY — ГЛАВНОЕ МЕНЮ</b>\n"
         "┗━━━━━━━━━━━━━━━━━━━━━━┛\n"
-        "Выбери раздел текстом или кнопкой снизу:\n\n"
-        "👤 <b>Профиль</b> — уровень, баланс, выносливость\n"
-        "🛠 <b>Работы</b> — шахта, завод, ферма и старшие профессии\n"
-        "🎒 <b>Инвентарь</b> — хавчик и добытые ресурсы\n"
+        "👤 <b>Профиль</b> — уровень, рубли, доллары, выносливость\n"
+        "🛠 <b>Работы</b> — шахта, завод, ферма и старшие работы\n"
+        "🎒 <b>Инвентарь</b> — хавчик, крафт и ресурсы\n"
         "🔧 <b>Инструменты</b> — буст дохода и сокращение КД\n"
-        "🏢 <b>Бизнесы</b> — кофейня, ресторан и монополии сервера\n"
-        "🏦 <b>Банк</b> — сейф для хранения наличных\n"
-        "🛒 <b>Рынок</b> — торговля с игроками и скупщик\n"
+        "🏢 <b>Бизнесы</b> — обычные и лимитированные (1 на сервер)\n"
+        "🏦 <b>Банк</b> — депозиты и снятие\n"
+        "🛒 <b>Рынок</b> — торговля ресурсами между игроками\n"
+        "💎 <b>Крафт-рынок</b> — продажа скрафченных вещей\n"
         "🎰 <b>Казино</b> — 21 очко и кости\n"
+        "💵 <b>Донат</b> — магазин за доллары ($)\n"
         "⚙️ <b>Админ</b> — панель тестов и выдачи"
     )
 
@@ -245,6 +307,7 @@ def _render_profile(user_id: int, username: Optional[str]) -> str:
         "┗━━━━━━━━━━━━━━━━━━━━━━┛\n"
         f"⭐ Уровень: <b>{lvl}/{config.MAX_LEVEL}</b>  |  ✨ Опыт: <b>{xp_line}</b>\n"
         f"💵 Наличные: <b>{u['balance']} руб.</b>\n"
+        f"💲 Доллары: <b>{u['dollars']} $</b>\n"
         f"🏦 В банке: <b>{u['bank']} руб.</b>\n"
         "──────────────────────\n"
         f"🍔 Малый хавчик: <b>{u['small_food']} шт.</b> (+20% осн.)\n"
@@ -253,19 +316,6 @@ def _render_profile(user_id: int, username: Optional[str]) -> str:
         f"⚡ Осн. выносливость: <b>{u['main_stamina']:.0f}%</b> (реген 3ч)\n"
         f"⛏ Шахта: <b>{st_mine:.0f}%</b>  |  🏭 Завод: <b>{st_factory:.0f}%</b>  |  🌾 Ферма: <b>{st_farm:.0f}%</b>"
     )
-
-
-def _credit_unique_biz_owner(biz_key: str, amount: int) -> None:
-    if amount <= 0:
-        return
-    with db.get_connection() as conn:
-        row = conn.execute("SELECT owner_id FROM unique_businesses WHERE biz_key = ?", (biz_key,)).fetchone()
-        if row and row["owner_id"]:
-            conn.execute(
-                "UPDATE unique_businesses SET accrued = accrued + ? WHERE biz_key = ?",
-                (amount, biz_key),
-            )
-            conn.commit()
 
 
 # --- Блэкджек ---
@@ -430,12 +480,23 @@ async def cb_do_work(call: CallbackQuery) -> None:
     eff_cd, payout, note = _apply_tool_modifiers(meta["key"], float(meta["cd"]), int(meta["payout"]), uid)
     user_work_cd_until[uid] = time.time() + eff_cd
 
+    # Бонусы сверху владельцам лимитированных бизнесов (без снятия с игрока)
+    biz_bonus_cut = int(round(payout * 0.05))
+    if w_lvl == 8:
+        _credit_limited_biz("construction", biz_bonus_cut)
+    elif w_lvl == 10:
+        _credit_limited_biz("freight", biz_bonus_cut)
+    elif w_lvl == 20:
+        _credit_limited_biz("dealership", biz_bonus_cut)
+    elif meta["kind"] == "main":
+        _credit_limited_biz("taxi", int(round(payout * 0.03)))
+
     dropped_text = ""
     if meta["kind"] == "resource" and meta.get("drops"):
         drop_key = random.choice(meta["drops"])
         qty = random.randint(1, 3)
         db.add_item(uid, drop_key, qty)
-        dropped_text = f"\n📦 Добыто: <b>{ITEM_NAMES.get(drop_key, drop_key)} +{qty} шт.</b>"
+        dropped_text = f"\n📦 Добыто: <b>{ALL_ITEM_NAMES.get(drop_key, drop_key)} +{qty} шт.</b>"
 
     lvl_msg = _grant_xp_and_balance(uid, payout, int(meta["xp"]))
     result_text = (
@@ -455,7 +516,7 @@ async def cb_do_work(call: CallbackQuery) -> None:
     await call.message.edit_text(result_text, reply_markup=kb, parse_mode="HTML")
 
 
-# ================= ИНВЕНТАРЬ =================
+# ================= ИНВЕНТАРЬ И КРАФТ =================
 async def _show_inv(msg: Message, user_id: int, username: Optional[str], edit_existing: bool = False) -> None:
     u = db.ensure_user(user_id, username)
     inv = db.get_inventory(user_id)
@@ -465,22 +526,23 @@ async def _show_inv(msg: Message, user_id: int, username: Optional[str], edit_ex
         "┗━━━━━━━━━━━━━━━━━━━━━━┛",
         f"🍔 Малый хавчик: <b>{u['small_food']} шт.</b> (+20% осн.)",
         f"🍖 Большой хавчик: <b>{u['big_food']} шт.</b> (+50% осн.)",
-        f"⚡ Текущая осн. выносливость: <b>{u['main_stamina']:.0f}%</b>",
+        f"⚡ Осн. выносливость: <b>{u['main_stamina']:.0f}%</b>",
         "──────────────────────",
-        "📦 <b>Ресурсы:</b>",
+        "📦 <b>Предметы:</b>",
     ]
     if not inv:
         lines.append("— пока пусто")
     else:
         for k, qty in inv.items():
-            lines.append(f"— {ITEM_NAMES.get(k, k)}: <b>{qty} шт.</b>")
+            lines.append(f"— {ALL_ITEM_NAMES.get(k, k)}: <b>{qty} шт.</b>")
 
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🍔 Съесть малый (+20%)", callback_data="food:small"),
-                InlineKeyboardButton(text="🍖 Съесть большой (+50%)", callback_data="food:big"),
+                InlineKeyboardButton(text="🍔 Малый (+20%)", callback_data="food:small"),
+                InlineKeyboardButton(text="🍖 Большой (+50%)", callback_data="food:big"),
             ],
+            [InlineKeyboardButton(text="⚒ Крафт вещей", callback_data="nav:craft")],
             [InlineKeyboardButton(text="⬅️ В главное меню", callback_data="nav:menu")],
         ]
     )
@@ -489,6 +551,48 @@ async def _show_inv(msg: Message, user_id: int, username: Optional[str], edit_ex
         await msg.edit_text(txt, reply_markup=kb, parse_mode="HTML")
     else:
         await msg.answer(txt, reply_markup=kb, parse_mode="HTML")
+
+
+@dp.callback_query(F.data == "nav:inv")
+async def cb_nav_inv(call: CallbackQuery) -> None:
+    await _show_inv(call.message, call.from_user.id, call.from_user.username, edit_existing=True)
+    await call.answer()
+
+
+@dp.callback_query(F.data == "nav:craft")
+async def cb_nav_craft(call: CallbackQuery) -> None:
+    uid = call.from_user.id
+    inv = db.get_inventory(uid)
+    lines = [
+        "┏━━━━━━━━━━━━━━━━━━━━━━┓",
+        "   ⚒ <b>КРАФТ ВЕЩЕЙ</b>",
+        "┗━━━━━━━━━━━━━━━━━━━━━━┛",
+    ]
+    rows = []
+    for out_key, rec in CRAFT_RECIPES.items():
+        parts_str = ", ".join(f"{ALL_ITEM_NAMES[ik]} x{iq} (есть {inv.get(ik, 0)})" for ik, iq in rec["inputs"].items())
+        lines.append(f"• <b>{rec['title']}</b>: {parts_str}")
+        rows.append([InlineKeyboardButton(text=f"Скрафтить {rec['title']}", callback_data=f"craft:do:{out_key}")])
+    rows.append([InlineKeyboardButton(text="⬅️ Назад в инвентарь", callback_data="nav:inv")])
+    await call.message.edit_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=rows), parse_mode="HTML")
+    await call.answer()
+
+
+@dp.callback_query(F.data.startswith("craft:do:"))
+async def cb_craft_do(call: CallbackQuery) -> None:
+    out_key = call.data.split(":", 2)[2]
+    uid = call.from_user.id
+    rec = CRAFT_RECIPES[out_key]
+    inv = db.get_inventory(uid)
+    for ik, iq in rec["inputs"].items():
+        if inv.get(ik, 0) < iq:
+            await call.answer("Не хватает ресурсов для крафта!", show_alert=True)
+            return
+    for ik, iq in rec["inputs"].items():
+        db.add_item(uid, ik, -iq)
+    db.add_item(uid, out_key, int(rec["out_qty"]))
+    await call.answer(f"Скрафчено: {rec['title']} +{rec['out_qty']} шт.!", show_alert=True)
+    await cb_nav_craft(call)
 
 
 @dp.callback_query(F.data.startswith("food:"))
@@ -597,47 +701,38 @@ async def cb_tool_buy(call: CallbackQuery) -> None:
     await _show_tools(call.message, uid, edit_existing=True)
 
 
-# ================= БИЗНЕСЫ (6 ВИДОВ) =================
-def _calc_biz_pending(level: int, accrued: int, last_collect_at: float, biz_key: str, now: float) -> int:
-    cap_hours = config.BUSINESS_COLLECT_HOURS[level]
-    cap_seconds = cap_hours * 3600.0
-    elapsed = min(cap_seconds, max(0.0, now - last_collect_at))
-    hourly = biz_hourly_for_level(biz_key, level)
-    return accrued + int((elapsed / 3600.0) * hourly)
-
-
+# ================= БИЗНЕСЫ =================
 async def _show_biz_list(msg: Message, user_id: int, username: Optional[str], edit_existing: bool = False) -> None:
     db.ensure_user(user_id, username)
     lines = [
         "┏━━━━━━━━━━━━━━━━━━━━━━┓",
         "   🏢 <b>БИЗНЕСЫ GETO CITY</b>",
         "┗━━━━━━━━━━━━━━━━━━━━━━┛",
-        "<b>Личные бизнесы (у каждого игрока свои):</b>",
+        "<b>Обычные (нелимитированные):</b>",
     ]
     rows = []
     with db.get_connection() as conn:
-        for bk in ("coffee", "restaurant"):
-            meta = BUSINESS_CATALOG[bk]
+        for bk, meta in PERSONAL_BIZ.items():
             row = conn.execute("SELECT * FROM user_businesses WHERE user_id = ? AND biz_key = ?", (user_id, bk)).fetchone()
-            status = f"✅ Ур. {row['level']}/5" if row else f"💰 Купить: {meta['buy_cost']}р"
+            status = f"✅ Ур. {row['level']}/5" if row else f"💰 {meta['buy_cost']}р"
             lines.append(f"• {meta['title']} — <b>{status}</b>")
-            rows.append([InlineKeyboardButton(text=f"{meta['title']} ({status})", callback_data=f"biz:view:{bk}")])
+            rows.append([InlineKeyboardButton(text=f"{meta['title']} ({status})", callback_data=f"pbiz:view:{bk}")])
 
-        lines.append("\n<b>👑 Уникальные бизнесы (1 владелец на весь сервер!):</b>")
-        for bk in ("taxi", "market", "casino", "bank"):
-            meta = BUSINESS_CATALOG[bk]
+        lines.append("\n<b>👑 Лимитированные (1 на сервер, доход от игроков):</b>")
+        for bk, meta in LIMITED_BIZ.items():
             ub = conn.execute("SELECT * FROM unique_businesses WHERE biz_key = ?", (bk,)).fetchone()
-            if ub and ub["owner_id"] is not None:
-                if int(ub["owner_id"]) == user_id:
-                    status = f"👑 Твой (Ур. {ub['level']}/5)"
-                else:
-                    owner_row = conn.execute("SELECT username FROM users WHERE user_id = ?", (int(ub["owner_id"]),)).fetchone()
-                    oname = f"@{owner_row['username']}" if owner_row and owner_row["username"] else f"ID {ub['owner_id']}"
-                    status = f"🔒 Владелец: {oname}"
+            owner_id = int(ub["owner_id"]) if ub and ub["owner_id"] is not None else None
+            sell_p = ub["sell_price"] if ub else None
+            if owner_id == user_id:
+                status = f"👑 Твой (Ур. {ub['level']}/5)"
+            elif owner_id is not None and sell_p is not None:
+                status = f"🏷 Продаётся за {sell_p}р"
+            elif owner_id is not None:
+                status = "🔒 Занят на сервере"
             else:
                 status = f"🆓 Свободен ({meta['buy_cost']}р)"
             lines.append(f"• {meta['title']} — <b>{status}</b>")
-            rows.append([InlineKeyboardButton(text=f"{meta['title']} — {status}", callback_data=f"biz:view:{bk}")])
+            rows.append([InlineKeyboardButton(text=f"{meta['title']} — {status}", callback_data=f"lbiz:view:{bk}")])
 
     rows.append([InlineKeyboardButton(text="⬅️ В главное меню", callback_data="nav:menu")])
     kb = InlineKeyboardMarkup(inline_keyboard=rows)
@@ -654,175 +749,302 @@ async def cb_nav_biz(call: CallbackQuery) -> None:
     await call.answer()
 
 
-async def _show_biz_detail(msg: Message, user_id: int, biz_key: str) -> None:
-    meta = BUSINESS_CATALOG[biz_key]
+@dp.callback_query(F.data.startswith("pbiz:view:"))
+async def cb_pbiz_view(call: CallbackQuery) -> None:
+    bk = call.data.split(":", 2)[2]
+    uid = call.from_user.id
+    meta = PERSONAL_BIZ[bk]
     now = time.time()
-    is_unique = meta["unique"]
-
     with db.get_connection() as conn:
-        if is_unique:
-            row = conn.execute("SELECT * FROM unique_businesses WHERE biz_key = ?", (biz_key,)).fetchone()
-            owner_id = int(row["owner_id"]) if row and row["owner_id"] is not None else None
-        else:
-            row = conn.execute("SELECT * FROM user_businesses WHERE user_id = ? AND biz_key = ?", (user_id, biz_key)).fetchone()
-            owner_id = user_id if row else None
+        row = conn.execute("SELECT * FROM user_businesses WHERE user_id = ? AND biz_key = ?", (uid, bk)).fetchone()
+
+    kb_rows = []
+    if not row:
+        txt = (
+            f"🏢 <b>{meta['title']}</b>\n{meta['desc']}\n"
+            "──────────────────────\n"
+            f"💵 Стоимость: <b>{meta['buy_cost']} руб.</b>\n"
+            f"📈 Доход: <b>{meta['base_hourly']} руб./ч</b>"
+        )
+        kb_rows.append([InlineKeyboardButton(text=f"💳 Купить за {meta['buy_cost']} руб.", callback_data=f"pbiz:buy:{bk}")])
+    else:
+        lvl = int(row["level"])
+        cap_h = config.BUSINESS_COLLECT_HOURS[lvl]
+        elapsed = min(cap_h * 3600.0, max(0.0, now - float(row["last_collect_at"])))
+        pending = int(row["accrued"]) + int((elapsed / 3600.0) * personal_biz_hourly(bk, lvl))
+        txt = (
+            f"🏢 <b>{meta['title']}</b>\n{meta['desc']}\n"
+            "──────────────────────\n"
+            f"⭐ Уровень: <b>{lvl}/5</b>\n"
+            f"📈 Доход в час: <b>{personal_biz_hourly(bk, lvl)} руб./ч</b>\n"
+            f"💰 К сбору: <b>{pending} руб.</b>"
+        )
+        kb_rows.append([InlineKeyboardButton(text="💵 Забрать прибыль", callback_data=f"pbiz:collect:{bk}")])
+        if lvl < 5:
+            up_cost = personal_biz_upgrade_cost(bk, lvl)
+            kb_rows.append([InlineKeyboardButton(text=f"⬆️ Улучшить до {lvl + 1} ур. ({up_cost} руб.)", callback_data=f"pbiz:up:{bk}")])
+
+    kb_rows.append([InlineKeyboardButton(text="⬅️ Назад к бизнесам", callback_data="nav:biz")])
+    await call.message.edit_text(txt, reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_rows), parse_mode="HTML")
+    await call.answer()
+
+
+@dp.callback_query(F.data.startswith("pbiz:buy:"))
+async def cb_pbiz_buy(call: CallbackQuery) -> None:
+    bk = call.data.split(":", 2)[2]
+    uid = call.from_user.id
+    u = db.ensure_user(uid, call.from_user.username)
+    cost = int(PERSONAL_BIZ[bk]["buy_cost"])
+    if int(u["balance"]) < cost:
+        await call.answer("Не хватает рублей!", show_alert=True)
+        return
+    with db.get_connection() as conn:
+        if conn.execute("SELECT 1 FROM user_businesses WHERE user_id = ? AND biz_key = ?", (uid, bk)).fetchone():
+            await call.answer("Уже куплено!", show_alert=True)
+            return
+        conn.execute("UPDATE users SET balance = balance - ? WHERE user_id = ?", (cost, uid))
+        conn.execute(
+            "INSERT INTO user_businesses (user_id, biz_key, level, accrued, last_collect_at) VALUES (?, ?, 0, 0, ?)",
+            (uid, bk, time.time()),
+        )
+        conn.commit()
+    await call.answer("Бизнес куплен!", show_alert=True)
+    await cb_pbiz_view(call)
+
+
+@dp.callback_query(F.data.startswith("pbiz:collect:"))
+async def cb_pbiz_collect(call: CallbackQuery) -> None:
+    bk = call.data.split(":", 2)[2]
+    uid = call.from_user.id
+    now = time.time()
+    with db.get_connection() as conn:
+        row = conn.execute("SELECT * FROM user_businesses WHERE user_id = ? AND biz_key = ?", (uid, bk)).fetchone()
+        if not row:
+            return
+        lvl = int(row["level"])
+        cap_h = config.BUSINESS_COLLECT_HOURS[lvl]
+        elapsed = min(cap_h * 3600.0, max(0.0, now - float(row["last_collect_at"])))
+        pending = int(row["accrued"]) + int((elapsed / 3600.0) * personal_biz_hourly(bk, lvl))
+        conn.execute("UPDATE user_businesses SET accrued = 0, last_collect_at = ? WHERE user_id = ? AND biz_key = ?", (now, uid, bk))
+        conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (pending, uid))
+        conn.commit()
+    await call.answer(f"Собрано +{pending} руб.!", show_alert=True)
+    await cb_pbiz_view(call)
+
+
+@dp.callback_query(F.data.startswith("pbiz:up:"))
+async def cb_pbiz_up(call: CallbackQuery) -> None:
+    bk = call.data.split(":", 2)[2]
+    uid = call.from_user.id
+    u = db.ensure_user(uid, call.from_user.username)
+    with db.get_connection() as conn:
+        row = conn.execute("SELECT * FROM user_businesses WHERE user_id = ? AND biz_key = ?", (uid, bk)).fetchone()
+        if not row:
+            return
+        lvl = int(row["level"])
+        if lvl >= 5:
+            await call.answer("Максимум 5 уровень!", show_alert=True)
+            return
+        cost = personal_biz_upgrade_cost(bk, lvl)
+        if int(u["balance"]) < cost:
+            await call.answer("Не хватает рублей!", show_alert=True)
+            return
+        conn.execute("UPDATE users SET balance = balance - ? WHERE user_id = ?", (cost, uid))
+        conn.execute("UPDATE user_businesses SET level = ? WHERE user_id = ? AND biz_key = ?", (lvl + 1, uid, bk))
+        conn.commit()
+    await call.answer(f"Улучшено до {lvl + 1} ур.!", show_alert=True)
+    await cb_pbiz_view(call)
+
+
+@dp.callback_query(F.data.startswith("lbiz:view:"))
+async def cb_lbiz_view(call: CallbackQuery) -> None:
+    bk = call.data.split(":", 2)[2]
+    uid = call.from_user.id
+    u = db.ensure_user(uid, call.from_user.username)
+    meta = LIMITED_BIZ[bk]
+    with db.get_connection() as conn:
+        ub = conn.execute("SELECT * FROM unique_businesses WHERE biz_key = ?", (bk,)).fetchone()
+    owner_id = int(ub["owner_id"]) if ub and ub["owner_id"] is not None else None
+    lvl = int(ub["level"]) if ub else 0
+    accrued = int(ub["accrued"]) if ub else 0
+    sell_price = ub["sell_price"] if ub else None
 
     kb_rows = []
     if owner_id is None:
         txt = (
-            f"🏢 <b>{meta['title']}</b>\n"
-            f"{meta['desc']}\n"
+            f"👑 <b>{meta['title']}</b>\n{meta['desc']}\n"
             "──────────────────────\n"
-            f"💵 Стоимость открытия: <b>{meta['buy_cost']} руб.</b>\n"
-            f"📈 Базовый доход: <b>{meta['base_hourly']} руб./ч</b>"
+            f"Требуемый уровень: <b>{meta['req_level']}</b>\n"
+            f"Цена выкупа: <b>{meta['buy_cost']} руб.</b>\n"
+            "Статус: <b>🆓 Свободен (1 на сервер)</b>"
         )
-        kb_rows.append([InlineKeyboardButton(text=f"💳 Купить за {meta['buy_cost']} руб.", callback_data=f"biz:buy:{biz_key}")])
-    elif owner_id != user_id:
+        kb_rows.append([InlineKeyboardButton(text=f"👑 Выкупить за {meta['buy_cost']} руб.", callback_data=f"lbiz:buy:{bk}")])
+    elif owner_id == uid:
         txt = (
-            f"🏢 <b>{meta['title']}</b>\n"
-            f"{meta['desc']}\n"
-            "──────────────────────\n"
-            "🔒 Этот уникальный бизнес уже выкуплен другим игроком сервера."
-        )
-    else:
-        lvl = int(row["level"])
-        cap_hours = config.BUSINESS_COLLECT_HOURS[lvl]
-        hourly = biz_hourly_for_level(biz_key, lvl)
-        pending = _calc_biz_pending(lvl, int(row["accrued"]), float(row["last_collect_at"]), biz_key, now)
-        txt = (
-            f"🏢 <b>{meta['title']}</b>\n"
-            f"{meta['desc']}\n"
+            f"👑 <b>{meta['title']}</b>\n{meta['desc']}\n"
             "──────────────────────\n"
             f"⭐ Уровень: <b>{lvl}/5</b>\n"
-            f"⏳ Сбор каждые: <b>{cap_hours:g} ч.</b>\n"
-            f"📈 Доход в час: <b>{hourly} руб./ч</b>\n"
-            f"💰 Накоплено к сбору: <b>{pending} руб.</b>"
+            f"💰 Накоплено с игроков: <b>{accrued} руб.</b>\n"
+            f"🏷 Выставлен на продажу: <b>{f'{sell_price} руб.' if sell_price else 'нет'}</b>"
         )
-        kb_rows.append([InlineKeyboardButton(text="💵 Забрать прибыль", callback_data=f"biz:collect:{biz_key}")])
+        kb_rows.append([InlineKeyboardButton(text="💵 Забрать прибыль", callback_data=f"lbiz:collect:{bk}")])
         if lvl < 5:
-            up_cost = biz_upgrade_cost(biz_key, lvl)
-            kb_rows.append([InlineKeyboardButton(text=f"⬆️ Улучшить до {lvl + 1} ур. ({up_cost} руб.)", callback_data=f"biz:up:{biz_key}")])
+            up_c = limited_biz_upgrade_cost(bk, lvl)
+            kb_rows.append([InlineKeyboardButton(text=f"⬆️ Прокачать до {lvl + 1} ур. ({up_c} руб.)", callback_data=f"lbiz:up:{bk}")])
+        if sell_price is None:
+            kb_rows.append([InlineKeyboardButton(text="🏷 Выставить на продажу", callback_data=f"lbiz:setsell:{bk}")])
+        else:
+            kb_rows.append([InlineKeyboardButton(text="❌ Снять с продажи", callback_data=f"lbiz:cancelsell:{bk}")])
+    else:
+        if sell_price is not None:
+            txt = (
+                f"👑 <b>{meta['title']}</b>\n{meta['desc']}\n"
+                "──────────────────────\n"
+                f"🏷 Владелец продаёт бизнес за <b>{sell_price} руб.</b>"
+            )
+            kb_rows.append([InlineKeyboardButton(text=f"💳 Купить у владельца за {sell_price} руб.", callback_data=f"lbiz:buyseller:{bk}")])
+        else:
+            txt = (
+                f"👑 <b>{meta['title']}</b>\n{meta['desc']}\n"
+                "──────────────────────\n"
+                "🔒 Бизнес уже принадлежит другому игроку на сервере. Второго такого нет."
+            )
 
     kb_rows.append([InlineKeyboardButton(text="⬅️ Назад к бизнесам", callback_data="nav:biz")])
-    await msg.edit_text(txt, reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_rows), parse_mode="HTML")
-
-
-@dp.callback_query(F.data.startswith("biz:view:"))
-async def cb_biz_view(call: CallbackQuery) -> None:
-    bk = call.data.split(":", 2)[2]
-    await _show_biz_detail(call.message, call.from_user.id, bk)
+    await call.message.edit_text(txt, reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_rows), parse_mode="HTML")
     await call.answer()
 
 
-@dp.callback_query(F.data.startswith("biz:buy:"))
-async def cb_biz_buy(call: CallbackQuery) -> None:
+@dp.callback_query(F.data.startswith("lbiz:buy:"))
+async def cb_lbiz_buy(call: CallbackQuery) -> None:
     bk = call.data.split(":", 2)[2]
     uid = call.from_user.id
     u = db.ensure_user(uid, call.from_user.username)
-    meta = BUSINESS_CATALOG[bk]
+    meta = LIMITED_BIZ[bk]
+    if int(u["level"]) < int(meta["req_level"]):
+        await call.answer(f"Нужен {meta['req_level']} уровень!", show_alert=True)
+        return
     cost = int(meta["buy_cost"])
     if int(u["balance"]) < cost:
-        await call.answer("Не хватает рублей для покупки!", show_alert=True)
+        await call.answer("Не хватает рублей!", show_alert=True)
         return
-
-    now = time.time()
     with db.get_connection() as conn:
-        if meta["unique"]:
-            ub = conn.execute("SELECT owner_id FROM unique_businesses WHERE biz_key = ?", (bk,)).fetchone()
-            if ub and ub["owner_id"] is not None:
-                await call.answer("Бизнес уже успели выкупить!", show_alert=True)
-                await _show_biz_detail(call.message, uid, bk)
-                return
-            conn.execute("UPDATE users SET balance = balance - ? WHERE user_id = ?", (cost, uid))
-            conn.execute(
-                "UPDATE unique_businesses SET owner_id = ?, level = 0, accrued = 0, last_collect_at = ? WHERE biz_key = ?",
-                (uid, now, bk),
-            )
-        else:
-            ex = conn.execute("SELECT 1 FROM user_businesses WHERE user_id = ? AND biz_key = ?", (uid, bk)).fetchone()
-            if ex:
-                await call.answer("У тебя уже есть этот бизнес!", show_alert=True)
-                return
-            conn.execute("UPDATE users SET balance = balance - ? WHERE user_id = ?", (cost, uid))
-            conn.execute(
-                "INSERT INTO user_businesses (user_id, biz_key, level, accrued, last_collect_at) VALUES (?, ?, 0, 0, ?)",
-                (uid, bk, now),
-            )
+        ub = conn.execute("SELECT owner_id FROM unique_businesses WHERE biz_key = ?", (bk,)).fetchone()
+        if ub and ub["owner_id"] is not None:
+            await call.answer("Этот лимитированный бизнес уже занят!", show_alert=True)
+            return
+        conn.execute("UPDATE users SET balance = balance - ? WHERE user_id = ?", (cost, uid))
+        conn.execute(
+            "UPDATE unique_businesses SET owner_id = ?, level = 0, accrued = 0, sell_price = NULL WHERE biz_key = ?",
+            (uid, bk),
+        )
         conn.commit()
+    await call.answer(f"Ты забрал {meta['title']}!", show_alert=True)
+    await cb_lbiz_view(call)
 
-    await call.answer(f"Поздравляем! Куплен бизнес: {meta['title']}!", show_alert=True)
-    await _show_biz_detail(call.message, uid, bk)
 
-
-@dp.callback_query(F.data.startswith("biz:collect:"))
-async def cb_biz_collect(call: CallbackQuery) -> None:
+@dp.callback_query(F.data.startswith("lbiz:collect:"))
+async def cb_lbiz_collect(call: CallbackQuery) -> None:
     bk = call.data.split(":", 2)[2]
     uid = call.from_user.id
-    meta = BUSINESS_CATALOG[bk]
-    now = time.time()
-
     with db.get_connection() as conn:
-        if meta["unique"]:
-            row = conn.execute("SELECT * FROM unique_businesses WHERE biz_key = ?", (bk,)).fetchone()
-            if not row or row["owner_id"] != uid:
-                await call.answer("Ты не владелец этого бизнеса!", show_alert=True)
-                return
-            pending = _calc_biz_pending(int(row["level"]), int(row["accrued"]), float(row["last_collect_at"]), bk, now)
-            conn.execute("UPDATE unique_businesses SET accrued = 0, last_collect_at = ? WHERE biz_key = ?", (now, bk))
-        else:
-            row = conn.execute("SELECT * FROM user_businesses WHERE user_id = ? AND biz_key = ?", (uid, bk)).fetchone()
-            if not row:
-                await call.answer("Сначала купи этот бизнес!", show_alert=True)
-                return
-            pending = _calc_biz_pending(int(row["level"]), int(row["accrued"]), float(row["last_collect_at"]), bk, now)
-            conn.execute(
-                "UPDATE user_businesses SET accrued = 0, last_collect_at = ? WHERE user_id = ? AND biz_key = ?",
-                (now, uid, bk),
-            )
-        conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (pending, uid))
+        ub = conn.execute("SELECT * FROM unique_businesses WHERE biz_key = ?", (bk,)).fetchone()
+        if not ub or int(ub["owner_id"] or 0) != uid:
+            return
+        acc = int(ub["accrued"])
+        conn.execute("UPDATE unique_businesses SET accrued = 0 WHERE biz_key = ?", (bk,))
+        conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (acc, uid))
         conn.commit()
+    await call.answer(f"Собрано +{acc} руб.!", show_alert=True)
+    await cb_lbiz_view(call)
 
-    await call.answer(f"Собрано +{pending} руб.!", show_alert=True)
-    await _show_biz_detail(call.message, uid, bk)
 
-
-@dp.callback_query(F.data.startswith("biz:up:"))
-async def cb_biz_up(call: CallbackQuery) -> None:
+@dp.callback_query(F.data.startswith("lbiz:up:"))
+async def cb_lbiz_up(call: CallbackQuery) -> None:
     bk = call.data.split(":", 2)[2]
     uid = call.from_user.id
     u = db.ensure_user(uid, call.from_user.username)
-    meta = BUSINESS_CATALOG[bk]
-
     with db.get_connection() as conn:
-        if meta["unique"]:
-            row = conn.execute("SELECT * FROM unique_businesses WHERE biz_key = ?", (bk,)).fetchone()
-            if not row or row["owner_id"] != uid:
-                await call.answer("Ты не владелец!", show_alert=True)
-                return
-        else:
-            row = conn.execute("SELECT * FROM user_businesses WHERE user_id = ? AND biz_key = ?", (uid, bk)).fetchone()
-            if not row:
-                await call.answer("Бизнес не куплен!", show_alert=True)
-                return
-
-        lvl = int(row["level"])
+        ub = conn.execute("SELECT * FROM unique_businesses WHERE biz_key = ?", (bk,)).fetchone()
+        if not ub or int(ub["owner_id"] or 0) != uid:
+            return
+        lvl = int(ub["level"])
         if lvl >= 5:
-            await call.answer("Уже максимальный 5 уровень!", show_alert=True)
+            await call.answer("Максимум 5 уровень!", show_alert=True)
             return
-        cost = biz_upgrade_cost(bk, lvl)
+        cost = limited_biz_upgrade_cost(bk, lvl)
         if int(u["balance"]) < cost:
-            await call.answer("Не хватает рублей для улучшения!", show_alert=True)
+            await call.answer("Не хватает рублей!", show_alert=True)
             return
-
         conn.execute("UPDATE users SET balance = balance - ? WHERE user_id = ?", (cost, uid))
-        if meta["unique"]:
-            conn.execute("UPDATE unique_businesses SET level = ? WHERE biz_key = ?", (lvl + 1, bk))
-        else:
-            conn.execute("UPDATE user_businesses SET level = ? WHERE user_id = ? AND biz_key = ?", (lvl + 1, uid, bk))
+        conn.execute("UPDATE unique_businesses SET level = ? WHERE biz_key = ?", (lvl + 1, bk))
         conn.commit()
+    await call.answer(f"Прокачано до {lvl + 1} ур.!", show_alert=True)
+    await cb_lbiz_view(call)
 
-    await call.answer(f"Бизнес улучшен до {lvl + 1} уровня!", show_alert=True)
-    await _show_biz_detail(call.message, uid, bk)
+
+@dp.callback_query(F.data.startswith("lbiz:setsell:"))
+async def cb_lbiz_setsell(call: CallbackQuery, state: FSMContext) -> None:
+    bk = call.data.split(":", 2)[2]
+    await state.update_data(sell_lbiz_key=bk)
+    await state.set_state(GameStates.waiting_limited_sell_price)
+    await call.message.edit_text(
+        f"🏷 Введи цену продажи для <b>{LIMITED_BIZ[bk]['title']}</b> числом:",
+        parse_mode="HTML",
+    )
+    await call.answer()
+
+
+@dp.message(GameStates.waiting_limited_sell_price)
+async def msg_lbiz_sell_price(message: Message, state: FSMContext) -> None:
+    if not message.text or not message.text.strip().isdigit() or int(message.text.strip()) <= 0:
+        await message.answer("Введи положительное число.")
+        return
+    price = int(message.text.strip())
+    data = await state.get_data()
+    bk = data["sell_lbiz_key"]
+    uid = message.from_user.id
+    with db.get_connection() as conn:
+        ub = conn.execute("SELECT owner_id FROM unique_businesses WHERE biz_key = ?", (bk,)).fetchone()
+        if ub and int(ub["owner_id"] or 0) == uid:
+            conn.execute("UPDATE unique_businesses SET sell_price = ? WHERE biz_key = ?", (price, bk))
+            conn.commit()
+    await state.clear()
+    await message.answer(f"✅ Выставлено на продажу за <b>{price} руб.</b>", parse_mode="HTML")
+
+
+@dp.callback_query(F.data.startswith("lbiz:cancelsell:"))
+async def cb_lbiz_cancelsell(call: CallbackQuery) -> None:
+    bk = call.data.split(":", 2)[2]
+    uid = call.from_user.id
+    with db.get_connection() as conn:
+        conn.execute("UPDATE unique_businesses SET sell_price = NULL WHERE biz_key = ? AND owner_id = ?", (bk, uid))
+        conn.commit()
+    await call.answer("Снято с продажи!", show_alert=True)
+    await cb_lbiz_view(call)
+
+
+@dp.callback_query(F.data.startswith("lbiz:buyseller:"))
+async def cb_lbiz_buyseller(call: CallbackQuery) -> None:
+    bk = call.data.split(":", 2)[2]
+    uid = call.from_user.id
+    u = db.ensure_user(uid, call.from_user.username)
+    with db.get_connection() as conn:
+        ub = conn.execute("SELECT * FROM unique_businesses WHERE biz_key = ?", (bk,)).fetchone()
+        if not ub or ub["sell_price"] is None or ub["owner_id"] is None:
+            await call.answer("Лот недоступен!", show_alert=True)
+            return
+        old_owner = int(ub["owner_id"])
+        price = int(ub["sell_price"])
+        if int(u["balance"]) < price:
+            await call.answer("Не хватает рублей!", show_alert=True)
+            return
+        conn.execute("UPDATE users SET balance = balance - ? WHERE user_id = ?", (price, uid))
+        conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (price, old_owner))
+        conn.execute("UPDATE unique_businesses SET owner_id = ?, sell_price = NULL WHERE biz_key = ?", (uid, bk))
+        conn.commit()
+    await call.answer("Бизнес перешёл к тебе!", show_alert=True)
+    await cb_lbiz_view(call)
 
 
 # ================= БАНК =================
@@ -848,7 +1070,7 @@ async def _show_bank(msg: Message, user_id: int, username: Optional[str], state:
         "┗━━━━━━━━━━━━━━━━━━━━━━┛\n"
         f"💵 Наличные: <b>{bal} руб.</b>\n"
         f"🔐 В банке: <b>{u['bank']} руб.</b>\n"
-        "<i>(1% с пополнения идёт владельцу Банка)</i>"
+        "<i>Владелец банка получает 1% с депозита + 1% сверху от суммы депозита.</i>"
     )
     if edit_existing:
         await msg.edit_text(txt, reply_markup=kb, parse_mode="HTML")
@@ -857,13 +1079,18 @@ async def _show_bank(msg: Message, user_id: int, username: Optional[str], state:
 
 
 def _deposit_to_bank(uid: int, amt: int) -> tuple[int, int]:
-    fee = int(round(amt * 0.01)) if amt >= 100 else 0
-    net = amt - fee
+    # 1% с депозита владельцу банка, и ещё 1% сверху от суммы депозита владельцу банка
+    take_fee = int(round(amt * 0.01)) if amt >= 100 else 0
+    bonus_top = int(round(amt * 0.01)) if amt >= 100 else 0
+    credited_to_player = amt - take_fee
     with db.get_connection() as conn:
-        conn.execute("UPDATE users SET balance = balance - ?, bank = bank + ? WHERE user_id = ?", (amt, net, uid))
+        conn.execute(
+            "UPDATE users SET balance = balance - ?, bank = bank + ? WHERE user_id = ?",
+            (amt, credited_to_player, uid),
+        )
         conn.commit()
-    _credit_unique_biz_owner("bank", fee)
-    return net, fee
+    _credit_limited_biz("bank", take_fee + bonus_top)
+    return credited_to_player, take_fee
 
 
 @dp.callback_query(F.data.startswith("bank:dep:"))
@@ -875,7 +1102,7 @@ async def cb_bank_dep(call: CallbackQuery, state: FSMContext) -> None:
         await call.answer("Недостаточно наличных!", show_alert=True)
         return
     net, fee = _deposit_to_bank(uid, amt)
-    await call.answer(f"Зачислено +{net} руб. (комиссия {fee}р)", show_alert=True)
+    await call.answer(f"В банк: +{net} руб. (удержано {fee}р)", show_alert=True)
     await _show_bank(call.message, uid, call.from_user.username, state, edit_existing=True)
 
 
@@ -907,7 +1134,7 @@ async def msg_bank_amount(message: Message, state: FSMContext) -> None:
     net, fee = _deposit_to_bank(uid, amt)
     await state.clear()
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🏦 Открыть банк", callback_data="nav:bank")]])
-    await message.answer(f"✅ Переведено в банк: <b>+{net} руб.</b> (комиссия банка: {fee} руб.)", reply_markup=kb, parse_mode="HTML")
+    await message.answer(f"✅ Переведено в банк: <b>+{net} руб.</b> (удержано {fee} руб.)", reply_markup=kb, parse_mode="HTML")
 
 
 @dp.callback_query(F.data == "bank:withdraw_all")
@@ -925,7 +1152,7 @@ async def cb_bank_withdraw_all(call: CallbackQuery, state: FSMContext) -> None:
     await _show_bank(call.message, uid, call.from_user.username, state, edit_existing=True)
 
 
-# ================= РЫНОК (С 5% КОМИССИЕЙ ВЛАДЕЛЬЦУ МАРКЕТА) =================
+# ================= РЫНОК (РЕСУРСЫ) =================
 async def _show_market(msg: Message, user_id: int, state: FSMContext, edit_existing: bool = False) -> None:
     await state.clear()
     inv = db.get_inventory(user_id)
@@ -934,9 +1161,9 @@ async def _show_market(msg: Message, user_id: int, state: FSMContext, edit_exist
 
     lines = [
         "┏━━━━━━━━━━━━━━━━━━━━━━┓",
-        "   🛒 <b>ГОРОДСКОЙ РЫНОК</b>",
+        "   🛒 <b>РЫНОК РЕСУРСОВ</b>",
         "┗━━━━━━━━━━━━━━━━━━━━━━┛",
-        "<i>Комиссия маркета 5% идёт его владельцу.</i>\n",
+        "<i>Комиссия маркета 5% идёт владельцу маркета.</i>\n",
         "📋 <b>Лоты игроков:</b>",
     ]
     kb_rows = []
@@ -944,7 +1171,7 @@ async def _show_market(msg: Message, user_id: int, state: FSMContext, edit_exist
         lines.append("— активных лотов пока нет")
     else:
         for lot in lots:
-            name = ITEM_NAMES.get(lot["item_key"], lot["item_key"])
+            name = ALL_ITEM_NAMES.get(lot["item_key"], lot["item_key"])
             own_mark = " <i>(твой лот)</i>" if int(lot["seller_id"]) == user_id else ""
             lines.append(f"#{lot['lot_id']} {name}: <b>{lot['qty']} шт.</b> по <b>{lot['price_per_unit']} руб./шт.</b>{own_mark}")
             if int(lot["seller_id"]) != user_id:
@@ -952,10 +1179,11 @@ async def _show_market(msg: Message, user_id: int, state: FSMContext, edit_exist
                     [InlineKeyboardButton(text=f"🛍 Купить 1 шт. #{lot['lot_id']} ({lot['price_per_unit']}р)", callback_data=f"mkt:buy:{lot['lot_id']}")]
                 )
 
-    lines.append("\n💼 <b>Скупщик и выставление лота:</b>")
-    for k, qty in inv.items():
+    lines.append("\n💼 <b>Скупщик и выставление ресурса:</b>")
+    for k in RAW_ITEM_NAMES:
+        qty = inv.get(k, 0)
         if qty > 0:
-            name = ITEM_NAMES.get(k, k)
+            name = RAW_ITEM_NAMES[k]
             npc_p = NPC_BUY_PRICES.get(k, 50)
             kb_rows.append(
                 [
@@ -963,6 +1191,7 @@ async def _show_market(msg: Message, user_id: int, state: FSMContext, edit_exist
                     InlineKeyboardButton(text=f"Выставить {name}", callback_data=f"mkt:sell:{k}"),
                 ]
             )
+    kb_rows.append([InlineKeyboardButton(text="💎 Перейти в Крафт-рынок", callback_data="nav:craft_market")])
     kb_rows.append([InlineKeyboardButton(text="⬅️ В главное меню", callback_data="nav:menu")])
     kb = InlineKeyboardMarkup(inline_keyboard=kb_rows)
     txt = "\n".join(lines)
@@ -982,13 +1211,11 @@ async def cb_nav_market(call: CallbackQuery, state: FSMContext) -> None:
 async def cb_mkt_npc(call: CallbackQuery, state: FSMContext) -> None:
     k = call.data.split(":", 2)[2]
     uid = call.from_user.id
-    inv = db.get_inventory(uid)
-    qty = inv.get(k, 0)
+    qty = db.get_inventory(uid).get(k, 0)
     if qty <= 0:
         await call.answer("Нет этого предмета!", show_alert=True)
         return
-    price = NPC_BUY_PRICES.get(k, 50)
-    total = qty * price
+    total = qty * NPC_BUY_PRICES.get(k, 50)
     db.add_item(uid, k, -qty)
     with db.get_connection() as conn:
         conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (total, uid))
@@ -1004,7 +1231,7 @@ async def cb_mkt_sell(call: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(GameStates.waiting_market_price)
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад на рынок", callback_data="nav:market")]])
     await call.message.edit_text(
-        f"Шаг 1/2: введи цену за <b>1 шт.</b> предмета «{ITEM_NAMES.get(k, k)}»:",
+        f"Шаг 1/2: введи цену за <b>1 шт.</b> предмета «{ALL_ITEM_NAMES.get(k, k)}»:",
         reply_markup=kb,
         parse_mode="HTML",
     )
@@ -1031,9 +1258,8 @@ async def msg_mkt_qty(message: Message, state: FSMContext) -> None:
     k = data["sell_item"]
     price = int(data["price_per_unit"])
     uid = message.from_user.id
-    inv = db.get_inventory(uid)
-    if inv.get(k, 0) < qty:
-        await message.answer(f"У тебя только {inv.get(k, 0)} шт. Введи меньшее количество.")
+    if db.get_inventory(uid).get(k, 0) < qty:
+        await message.answer("Не хватает штук в инвентаре.")
         return
     db.add_item(uid, k, -qty)
     with db.get_connection() as conn:
@@ -1045,7 +1271,7 @@ async def msg_mkt_qty(message: Message, state: FSMContext) -> None:
     await state.clear()
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🛒 Вернуться на рынок", callback_data="nav:market")]])
     await message.answer(
-        f"✅ Лот выставлен: <b>{ITEM_NAMES.get(k, k)}</b> — <b>{qty} шт.</b> по <b>{price} руб./шт.</b>",
+        f"✅ Лот выставлен: <b>{ALL_ITEM_NAMES.get(k, k)}</b> — <b>{qty} шт.</b> по <b>{price} руб./шт.</b>",
         reply_markup=kb,
         parse_mode="HTML",
     )
@@ -1078,10 +1304,137 @@ async def cb_mkt_buy(call: CallbackQuery, state: FSMContext) -> None:
         else:
             conn.execute("DELETE FROM market_lots WHERE lot_id = ?", (lot_id,))
         conn.commit()
-    _credit_unique_biz_owner("market", market_fee)
+    _credit_limited_biz("market", market_fee)
     db.add_item(uid, lot["item_key"], 1)
-    await call.answer(f"Куплено 1 шт. за {price} руб.! (5% маркету: {market_fee}р)", show_alert=True)
+    await call.answer(f"Куплено 1 шт. за {price} руб.!", show_alert=True)
     await _show_market(call.message, uid, state, edit_existing=True)
+
+
+# ================= ВТОРОЙ РЫНОК — КРАФТ-ВЕЩИ =================
+async def _show_craft_market(msg: Message, user_id: int, state: FSMContext, edit_existing: bool = False) -> None:
+    await state.clear()
+    inv = db.get_inventory(user_id)
+    with db.get_connection() as conn:
+        lots = conn.execute("SELECT * FROM craft_market_lots ORDER BY lot_id DESC LIMIT 10").fetchall()
+
+    lines = [
+        "┏━━━━━━━━━━━━━━━━━━━━━━┓",
+        "   💎 <b>КРАФТ-РЫНОК</b>",
+        "┗━━━━━━━━━━━━━━━━━━━━━━┛",
+        "<i>Продажа скрафченных вещей между игроками.</i>\n",
+        "📋 <b>Лоты крафта:</b>",
+    ]
+    kb_rows = []
+    if not lots:
+        lines.append("— лотов скрафченных вещей пока нет")
+    else:
+        for lot in lots:
+            name = ALL_ITEM_NAMES.get(lot["item_key"], lot["item_key"])
+            own_mark = " <i>(твой лот)</i>" if int(lot["seller_id"]) == user_id else ""
+            lines.append(f"#{lot['lot_id']} {name}: <b>{lot['qty']} шт.</b> по <b>{lot['price_per_unit']} руб./шт.</b>{own_mark}")
+            if int(lot["seller_id"]) != user_id:
+                kb_rows.append(
+                    [InlineKeyboardButton(text=f"💎 Купить 1 шт. #{lot['lot_id']} ({lot['price_per_unit']}р)", callback_data=f"cmkt:buy:{lot['lot_id']}")]
+                )
+
+    lines.append("\n🔨 <b>Выставить своё скрафченное:</b>")
+    for ck in CRAFTED_ITEM_NAMES:
+        qty = inv.get(ck, 0)
+        if qty > 0:
+            kb_rows.append([InlineKeyboardButton(text=f"Выставить {CRAFTED_ITEM_NAMES[ck]} (есть {qty})", callback_data=f"cmkt:sell:{ck}")])
+
+    kb_rows.append([InlineKeyboardButton(text="⬅️ В главное меню", callback_data="nav:menu")])
+    kb = InlineKeyboardMarkup(inline_keyboard=kb_rows)
+    txt = "\n".join(lines)
+    if edit_existing:
+        await msg.edit_text(txt, reply_markup=kb, parse_mode="HTML")
+    else:
+        await msg.answer(txt, reply_markup=kb, parse_mode="HTML")
+
+
+@dp.callback_query(F.data == "nav:craft_market")
+async def cb_nav_craft_market(call: CallbackQuery, state: FSMContext) -> None:
+    await _show_craft_market(call.message, call.from_user.id, state, edit_existing=True)
+    await call.answer()
+
+
+@dp.callback_query(F.data.startswith("cmkt:sell:"))
+async def cb_cmkt_sell(call: CallbackQuery, state: FSMContext) -> None:
+    ck = call.data.split(":", 2)[2]
+    await state.update_data(csell_item=ck)
+    await state.set_state(GameStates.waiting_craft_price)
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад в Крафт-рынок", callback_data="nav:craft_market")]])
+    await call.message.edit_text(
+        f"Шаг 1/2: введи цену за <b>1 шт.</b> предмета «{ALL_ITEM_NAMES[ck]}»:",
+        reply_markup=kb,
+        parse_mode="HTML",
+    )
+    await call.answer()
+
+
+@dp.message(GameStates.waiting_craft_price)
+async def msg_cmkt_price(message: Message, state: FSMContext) -> None:
+    if not message.text or not message.text.strip().isdigit() or int(message.text.strip()) <= 0:
+        await message.answer("Введи положительное число.")
+        return
+    await state.update_data(cprice_per_unit=int(message.text.strip()))
+    await state.set_state(GameStates.waiting_craft_qty)
+    await message.answer("Шаг 2/2: введи <b>количество штук</b>:", parse_mode="HTML")
+
+
+@dp.message(GameStates.waiting_craft_qty)
+async def msg_cmkt_qty(message: Message, state: FSMContext) -> None:
+    if not message.text or not message.text.strip().isdigit() or int(message.text.strip()) <= 0:
+        await message.answer("Введи положительное число.")
+        return
+    qty = int(message.text.strip())
+    data = await state.get_data()
+    ck = data["csell_item"]
+    price = int(data["cprice_per_unit"])
+    uid = message.from_user.id
+    if db.get_inventory(uid).get(ck, 0) < qty:
+        await message.answer("Не хватает штук в инвентаре.")
+        return
+    db.add_item(uid, ck, -qty)
+    with db.get_connection() as conn:
+        conn.execute(
+            "INSERT INTO craft_market_lots (seller_id, item_key, qty, price_per_unit, created_at) VALUES (?, ?, ?, ?, ?)",
+            (uid, ck, qty, price, time.time()),
+        )
+        conn.commit()
+    await state.clear()
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💎 В Крафт-рынок", callback_data="nav:craft_market")]])
+    await message.answer(f"✅ Выставлено: <b>{ALL_ITEM_NAMES[ck]}</b> — <b>{qty} шт.</b> по <b>{price} руб./шт.</b>", reply_markup=kb, parse_mode="HTML")
+
+
+@dp.callback_query(F.data.startswith("cmkt:buy:"))
+async def cb_cmkt_buy(call: CallbackQuery, state: FSMContext) -> None:
+    lot_id = int(call.data.split(":", 2)[2])
+    uid = call.from_user.id
+    u = db.ensure_user(uid, call.from_user.username)
+    with db.get_connection() as conn:
+        lot = conn.execute("SELECT * FROM craft_market_lots WHERE lot_id = ?", (lot_id,)).fetchone()
+        if not lot or int(lot["qty"]) <= 0:
+            await call.answer("Лот выкуплен!", show_alert=True)
+            return
+        if int(lot["seller_id"]) == uid:
+            await call.answer("Нельзя покупать свой лот!", show_alert=True)
+            return
+        price = int(lot["price_per_unit"])
+        if int(u["balance"]) < price:
+            await call.answer("Не хватает рублей!", show_alert=True)
+            return
+        conn.execute("UPDATE users SET balance = balance - ? WHERE user_id = ?", (price, uid))
+        conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (price, int(lot["seller_id"])))
+        new_qty = int(lot["qty"]) - 1
+        if new_qty > 0:
+            conn.execute("UPDATE craft_market_lots SET qty = ? WHERE lot_id = ?", (new_qty, lot_id))
+        else:
+            conn.execute("DELETE FROM craft_market_lots WHERE lot_id = ?", (lot_id,))
+        conn.commit()
+    db.add_item(uid, lot["item_key"], 1)
+    await call.answer(f"Куплено за {price} руб.!", show_alert=True)
+    await _show_craft_market(call.message, uid, state, edit_existing=True)
 
 
 # ================= КАЗИНО =================
@@ -1151,12 +1504,12 @@ async def _finish_bj(message: Message, user_id: int, game_state: dict, stand: bo
 
     if p_pts > 21:
         db.add_casino_treasury(bet)
-        _credit_unique_biz_owner("casino", int(round(bet * 0.05)))
+        _credit_limited_biz("casino", bet)
         res_text = (
             f"🃏 <b>21 очко — Перебор!</b>\n"
             f"Твои карты: {_format_cards(player_cards)} (<b>{p_pts}</b>)\n"
             f"Карты дилера: {_format_cards(dealer_cards)} (<b>{_hand_points(dealer_cards)}</b>)\n"
-            f"Проигрыш <b>-{bet} руб.</b> ушёл в казну."
+            f"Проигрыш <b>-{bet} руб.</b> ушёл в казну и владельцу казино."
         )
         await message.edit_text(res_text, reply_markup=kb, parse_mode="HTML")
         return
@@ -1171,7 +1524,7 @@ async def _finish_bj(message: Message, user_id: int, game_state: dict, stand: bo
         fee = int(round(gross * config.BLACKJACK_HOUSE_FEE))
         payout = gross - fee
         db.add_casino_treasury(fee)
-        _credit_unique_biz_owner("casino", fee)
+        _credit_limited_biz("casino", fee)
         with db.get_connection() as conn:
             conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (payout, user_id))
             conn.commit()
@@ -1183,8 +1536,8 @@ async def _finish_bj(message: Message, user_id: int, game_state: dict, stand: bo
         outcome_line = f"🤝 Ничья! Ставка <b>{bet} руб.</b> возвращена."
     else:
         db.add_casino_treasury(bet)
-        _credit_unique_biz_owner("casino", int(round(bet * 0.05)))
-        outcome_line = f"💸 Проигрыш <b>-{bet} руб.</b> ушёл в казну."
+        _credit_limited_biz("casino", bet)
+        outcome_line = f"💸 Проигрыш <b>-{bet} руб.</b> ушёл в казну и владельцу казино."
 
     res_text = (
         f"🃏 <b>21 очко — Итог</b>\n"
@@ -1322,7 +1675,7 @@ async def _run_dice_round(message_or_call, user_id: int, bet: int) -> None:
         net_profit = profit - fee
         total_return = bet + net_profit
         db.add_casino_treasury(fee)
-        _credit_unique_biz_owner("casino", fee)
+        _credit_limited_biz("casino", fee)
         with db.get_connection() as conn:
             conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (total_return, user_id))
             conn.commit()
@@ -1334,8 +1687,8 @@ async def _run_dice_round(message_or_call, user_id: int, bet: int) -> None:
         res_text = f"🎲 <b>Кости:</b> Ничья (<b>{p_dice}</b> vs <b>{d_dice}</b>). Ставка <b>{bet} руб.</b> возвращена."
     else:
         db.add_casino_treasury(bet)
-        _credit_unique_biz_owner("casino", int(round(bet * 0.05)))
-        res_text = f"🎲 <b>Кости:</b> Ты <b>{p_dice}</b> vs Казино <b>{d_dice}</b>\n💸 Проигрыш <b>-{bet} руб.</b> ушёл в казну."
+        _credit_limited_biz("casino", bet)
+        res_text = f"🎲 <b>Кости:</b> Ты <b>{p_dice}</b> vs Казино <b>{d_dice}</b>\n💸 Проигрыш <b>-{bet} руб.</b> ушёл в казну и владельцу казино."
 
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
@@ -1392,6 +1745,67 @@ async def msg_casino_bet(message: Message, state: FSMContext) -> None:
         await _run_dice_round(message, message.from_user.id, bet)
 
 
+# ================= ДОНАТ ЗА ДОЛЛАРЫ ($) =================
+async def _show_donate(msg: Message, user_id: int, username: Optional[str], edit_existing: bool = False) -> None:
+    u = db.ensure_user(user_id, username)
+    usd = int(u["dollars"])
+    lines = [
+        "┏━━━━━━━━━━━━━━━━━━━━━━┓",
+        "   💵 <b>ДОНАТ-МАГАЗИН ($)</b>",
+        "┗━━━━━━━━━━━━━━━━━━━━━━┛",
+        f"💲 Твой баланс долларов: <b>{usd} $</b>",
+        "<i>Лимитированные бизнесы в донате не продаются — только нелимитированные и бонусы.</i>\n",
+    ]
+    rows = []
+    for dk, item in DONATE_ITEMS.items():
+        lines.append(f"• {item['title']} — <b>{item['price_usd']} $</b>")
+        rows.append([InlineKeyboardButton(text=f"{item['title']} ({item['price_usd']}$)", callback_data=f"don:buy:{dk}")])
+    rows.append([InlineKeyboardButton(text="⬅️ В главное меню", callback_data="nav:menu")])
+    kb = InlineKeyboardMarkup(inline_keyboard=rows)
+    txt = "\n".join(lines)
+    if edit_existing:
+        await msg.edit_text(txt, reply_markup=kb, parse_mode="HTML")
+    else:
+        await msg.answer(txt, reply_markup=kb, parse_mode="HTML")
+
+
+@dp.callback_query(F.data.startswith("don:buy:"))
+async def cb_don_buy(call: CallbackQuery) -> None:
+    dk = call.data.split(":", 2)[2]
+    uid = call.from_user.id
+    u = db.ensure_user(uid, call.from_user.username)
+    item = DONATE_ITEMS[dk]
+    price_usd = int(item["price_usd"])
+    if int(u["dollars"]) < price_usd:
+        await call.answer("Не хватает долларов ($)! Выдай их в админке для теста.", show_alert=True)
+        return
+
+    with db.get_connection() as conn:
+        conn.execute("UPDATE users SET dollars = dollars - ? WHERE user_id = ?", (price_usd, uid))
+        if item["kind"] == "rub":
+            conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (int(item["val"]), uid))
+        elif item["kind"] == "food":
+            v = int(item["val"])
+            conn.execute("UPDATE users SET small_food = small_food + ?, big_food = big_food + ? WHERE user_id = ?", (v, v, uid))
+        elif item["kind"] == "personal_biz":
+            bk = item["biz_key"]
+            row = conn.execute("SELECT * FROM user_businesses WHERE user_id = ? AND biz_key = ?", (uid, bk)).fetchone()
+            if not row:
+                conn.execute(
+                    "INSERT INTO user_businesses (user_id, biz_key, level, accrued, last_collect_at) VALUES (?, ?, 0, 0, ?)",
+                    (uid, bk, time.time()),
+                )
+            elif int(row["level"]) < 5:
+                conn.execute(
+                    "UPDATE user_businesses SET level = level + 1 WHERE user_id = ? AND biz_key = ?",
+                    (uid, bk),
+                )
+        conn.commit()
+
+    await call.answer(f"Куплено: {item['title']}!", show_alert=True)
+    await _show_donate(call.message, uid, call.from_user.username, edit_existing=True)
+
+
 # ================= АДМИН-ПАНЕЛЬ =================
 async def _show_admin(msg: Message, user_id: int, edit_existing: bool = False) -> None:
     with db.get_connection() as conn:
@@ -1401,7 +1815,7 @@ async def _show_admin(msg: Message, user_id: int, edit_existing: bool = False) -
         inline_keyboard=[
             [
                 InlineKeyboardButton(text="💰 +50 000 руб.", callback_data="adm:money:50000"),
-                InlineKeyboardButton(text="💰 +500 000 руб.", callback_data="adm:money:500000"),
+                InlineKeyboardButton(text="💲 +100 $", callback_data="adm:usd:100"),
             ],
             [
                 InlineKeyboardButton(text="📈 Уровень 20", callback_data="adm:lvl:20"),
@@ -1449,6 +1863,13 @@ async def cb_admin_action(call: CallbackQuery, state: FSMContext) -> None:
             conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (amt, uid))
             conn.commit()
         await call.answer(f"Выдано +{amt} руб.!", show_alert=True)
+    elif action == "usd":
+        amt = int(parts[2])
+        db.ensure_user(uid)
+        with db.get_connection() as conn:
+            conn.execute("UPDATE users SET dollars = dollars + ? WHERE user_id = ?", (amt, uid))
+            conn.commit()
+        await call.answer(f"Выдано +{amt} $!", show_alert=True)
     elif action == "lvl":
         target_lvl = min(config.MAX_LEVEL, max(1, int(parts[2])))
         db.ensure_user(uid)
@@ -1463,7 +1884,7 @@ async def cb_admin_action(call: CallbackQuery, state: FSMContext) -> None:
             conn.commit()
         await call.answer("+5 малого и +5 большого хавчика!", show_alert=True)
     elif action == "res":
-        for k in ITEM_NAMES:
+        for k in RAW_ITEM_NAMES:
             db.add_item(uid, k, 10)
         await call.answer("+10 каждого ресурса!", show_alert=True)
     elif action == "stamina_cd":
@@ -1478,7 +1899,7 @@ async def cb_admin_action(call: CallbackQuery, state: FSMContext) -> None:
         await state.set_state(GameStates.waiting_admin_input)
         kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад в админку", callback_data="nav:admin")]])
         await call.message.edit_text(
-            "✍️ Введи в формате:\n<code>деньги 10000</code>, <code>банк 5000</code> или <code>ур 15</code>",
+            "✍️ Введи в формате:\n<code>деньги 10000</code>, <code>доллары 50</code>, <code>банк 5000</code> или <code>ур 15</code>",
             reply_markup=kb,
             parse_mode="HTML",
         )
@@ -1494,7 +1915,7 @@ async def msg_admin_custom(message: Message, state: FSMContext) -> None:
     uid = message.from_user.id
     txt = (message.text or "").strip().lower().split()
     if len(txt) != 2 or not txt[1].isdigit():
-        await message.answer("Пиши в формате: <code>деньги 10000</code>, <code>банк 5000</code> или <code>ур 15</code>", parse_mode="HTML")
+        await message.answer("Пиши в формате: <code>деньги 10000</code>, <code>доллары 50</code>, <code>банк 5000</code> или <code>ур 15</code>", parse_mode="HTML")
         return
     cmd, val = txt[0], int(txt[1])
     db.ensure_user(uid)
@@ -1502,6 +1923,9 @@ async def msg_admin_custom(message: Message, state: FSMContext) -> None:
         if cmd in ("деньги", "руб", "баланс"):
             conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (val, uid))
             res = f"✅ Выдано <b>+{val} руб.</b>"
+        elif cmd in ("доллары", "доллар", "usd", "$"):
+            conn.execute("UPDATE users SET dollars = dollars + ? WHERE user_id = ?", (val, uid))
+            res = f"✅ Выдано <b>+{val} $</b>"
         elif cmd == "банк":
             conn.execute("UPDATE users SET bank = bank + ? WHERE user_id = ?", (val, uid))
             res = f"✅ В банк добавлено <b>+{val} руб.</b>"
@@ -1529,7 +1953,6 @@ async def cmd_admin(message: Message, state: FSMContext) -> None:
 async def handle_text_menu(message: Message, state: FSMContext) -> None:
     uid = message.from_user.id
     raw = (message.text or "").strip().lower()
-    # Убираем возможный начальный смайлик с кнопки
     clean = raw.split(" ", 1)[-1] if raw and not raw[0].isalnum() and " " in raw else raw
 
     if clean in ("меню", "старт", "помощь", "help"):
@@ -1555,8 +1978,13 @@ async def handle_text_menu(message: Message, state: FSMContext) -> None:
         await _show_bank(message, uid, message.from_user.username, state, edit_existing=False)
     elif clean == "рынок":
         await _show_market(message, uid, state, edit_existing=False)
+    elif clean in ("крафт-рынок", "крафтрынок", "крафты"):
+        await _show_craft_market(message, uid, state, edit_existing=False)
     elif clean == "казино":
         await _show_casino(message, state, edit_existing=False)
+    elif clean in ("донат", "донаты", "магазин"):
+        await state.clear()
+        await _show_donate(message, uid, message.from_user.username, edit_existing=False)
     elif clean in ("админ", "админка"):
         await state.clear()
         await _show_admin(message, uid, edit_existing=False)
