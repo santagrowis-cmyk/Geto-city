@@ -30,6 +30,10 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS users (
                 user_id INTEGER PRIMARY KEY,
                 username TEXT,
+                custom_nick TEXT,
+                last_nick_change_at REAL NOT NULL DEFAULT 0.0,
+                daily_streak INTEGER NOT NULL DEFAULT 0,
+                last_daily_at REAL NOT NULL DEFAULT 0.0,
                 balance INTEGER NOT NULL DEFAULT 100,
                 dollars INTEGER NOT NULL DEFAULT 0,
                 bank INTEGER NOT NULL DEFAULT 0,
@@ -110,6 +114,14 @@ def init_db() -> None:
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
         if "dollars" not in cols:
             conn.execute("ALTER TABLE users ADD COLUMN dollars INTEGER NOT NULL DEFAULT 0")
+        if "custom_nick" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN custom_nick TEXT")
+        if "last_nick_change_at" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN last_nick_change_at REAL NOT NULL DEFAULT 0.0")
+        if "daily_streak" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN daily_streak INTEGER NOT NULL DEFAULT 0")
+        if "last_daily_at" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN last_daily_at REAL NOT NULL DEFAULT 0.0")
 
         ucols = [r["name"] for r in conn.execute("PRAGMA table_info(unique_businesses)").fetchall()]
         if "sell_price" not in ucols:
@@ -149,9 +161,10 @@ def ensure_user(user_id: int, username: Optional[str] = None) -> sqlite3.Row:
             conn.execute(
                 """
                 INSERT INTO users (
-                    user_id, username, balance, dollars, bank, level, xp,
+                    user_id, username, custom_nick, last_nick_change_at,
+                    daily_streak, last_daily_at, balance, dollars, bank, level, xp,
                     small_food, big_food, main_stamina, main_stamina_updated_at, created_at
-                ) VALUES (?, ?, ?, 0, 0, 1, 0, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, NULL, 0.0, 0, 0.0, ?, 0, 0, 1, 0, ?, ?, ?, ?, ?)
                 """,
                 (
                     user_id,
