@@ -30,6 +30,13 @@ def init_db():
                 last_nick_ts REAL DEFAULT 0
             );
 
+            CREATE TABLE IF NOT EXISTS resources (
+                user_id INTEGER,
+                res_key TEXT,
+                qty INTEGER DEFAULT 0,
+                PRIMARY KEY (user_id, res_key)
+            );
+
             CREATE TABLE IF NOT EXISTS inventory (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER,
@@ -44,6 +51,7 @@ def init_db():
                 biz_key TEXT,
                 name TEXT,
                 hourly_income INTEGER,
+                accrued INTEGER DEFAULT 0,
                 last_collect_ts REAL
             );
 
@@ -54,8 +62,20 @@ def init_db():
                 rarity TEXT,
                 price INTEGER
             );
+
+            CREATE TABLE IF NOT EXISTS dice_rooms (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                creator_id INTEGER,
+                creator_name TEXT,
+                bet INTEGER,
+                created_at REAL
+            );
             """
         )
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(user_businesses)").fetchall()]
+        if "accrued" not in cols:
+            conn.execute("ALTER TABLE user_businesses ADD COLUMN accrued INTEGER DEFAULT 0")
+            conn.commit()
 
 
 def get_user(user_id: int, default_name: str = "Игрок") -> dict:
@@ -75,13 +95,16 @@ def get_user(user_id: int, default_name: str = "Игрок") -> dict:
 
         user = dict(row)
 
-        # Регенерация стамины
         if user["stamina"] < user["max_stamina"]:
             elapsed = now - user["last_stamina_ts"]
             regen = int(elapsed // STAMINA_REGEN_SEC)
             if regen > 0:
                 new_stamina = min(user["max_stamina"], user["stamina"] + regen)
-                new_ts = now if new_stamina == user["max_stamina"] else user["last_stamina_ts"] + regen * STAMINA_REGEN_SEC
+                new_ts = (
+                    now
+                    if new_stamina == user["max_stamina"]
+                    else user["last_stamina_ts"] + regen * STAMINA_REGEN_SEC
+                )
                 conn.execute(
                     "UPDATE users SET stamina = ?, last_stamina_ts = ? WHERE user_id = ?",
                     (new_stamina, new_ts, user_id),
@@ -114,6 +137,30 @@ def add_balance(user_id: int, rub: int = 0, usd: int = 0):
             (rub, usd, user_id),
         )
         conn.commit()
+
+
+def get_resource(user_id: int, res_key: str) -> int:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT qty FROM resources WHERE user_id = ? AND res_key = ?",
+            (user_id, res_key),
+        ).fetchone()
+        return int(row["qty"]) if row else 0
+
+
+def add_resource(user_id: int, res_key: str, delta: int) -> int:
+    with get_conn() as conn:
+        cur = get_resource(user_id, res_key)
+        new_qty = max(0, cur + delta)
+        conn.execute(
+            """
+            INSERT INTO resources (user_id, res_key, qty) VALUES (?, ?, ?)
+            ON CONFLICT(user_id, res_key) DO UPDATE SET qty = excluded.qty
+            """,
+            (user_id, res_key, new_qty),
+        )
+        conn.commit()
+        return new_qty
 
 
 def spend_stamina(user_id: int, amount: int) -> bool:
@@ -218,7 +265,9 @@ def buy_market_listing(buyer_id: int, listing_id: int) -> tuple[bool, str]:
         )
         conn.execute("DELETE FROM market WHERE id = ?", (listing_id,))
         conn.commit()
-        return True, f"Куплено: <b>{lot['item_name']}</b> ({lot['rarity']}) за {lot['price']:,} ₽!"
+
+    credit_limited_business("lim_market", commission)
+    return True, f"Куплено: <b>{lot['item_name']}</b> ({lot['rarity']}) за {lot['price']:,} ₽!"
 
 
 def count_business_owners(biz_key: str) -> int:
@@ -227,6 +276,17 @@ def count_business_owners(biz_key: str) -> int:
             "SELECT COUNT(*) AS cnt FROM user_businesses WHERE biz_key = ?", (biz_key,)
         ).fetchone()
         return row["cnt"]
+
+
+def credit_limited_business(biz_key: str, amount: int):
+    if amount <= 0:
+        return
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE user_businesses SET accrued = accrued + ? WHERE biz_key = ?",
+            (amount, biz_key),
+        )
+        conn.commit()
 
 
 def get_user_businesses(user_id: int) -> list[dict]:
@@ -239,12 +299,20 @@ def get_user_businesses(user_id: int) -> list[dict]:
         for r in rows:
             d = dict(r)
             hours = (now - d["last_collect_ts"]) / 3600.0
-            d["accrued"] = int(hours * d["hourly_income"])
+            d["accrued"] = int(d.get("accrued") or 0) + int(hours * d["hourly_income"])
             result.append(d)
         return result
 
 
-def buy_business(user_id: int, biz_key: str, name: str, price: int, hourly: int, currency: str = "rub", limit: int | None = None) -> tuple[bool, str]:
+def buy_business(
+    user_id: int,
+    biz_key: str,
+    name: str,
+    price: int,
+    hourly: int,
+    currency: str = "rub",
+    limit: int | None = None,
+) -> tuple[bool, str]:
     user = get_user(user_id)
     if limit is not None and count_business_owners(biz_key) >= limit:
         return False, "Лимит на этот бизнес исчерпан!"
@@ -260,13 +328,13 @@ def buy_business(user_id: int, biz_key: str, name: str, price: int, hourly: int,
             conn.execute("UPDATE users SET usd = usd - ? WHERE user_id = ?", (price, user_id))
         conn.execute(
             """
-            INSERT INTO user_businesses (user_id, biz_key, name, hourly_income, last_collect_ts)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO user_businesses (user_id, biz_key, name, hourly_income, accrued, last_collect_ts)
+            VALUES (?, ?, ?, ?, 0, ?)
             """,
             (user_id, biz_key, name, hourly, time.time()),
         )
         conn.commit()
-    return True, f"Ты купил бизнес <b>{name}</b>! Доход: {hourly:,} ₽/час."
+    return True, f"Ты купил бизнес <b>{name}</b>! Базовый доход: {hourly:,} ₽/час."
 
 
 def collect_businesses(user_id: int) -> int:
@@ -276,10 +344,41 @@ def collect_businesses(user_id: int) -> int:
         return 0
     now = time.time()
     with get_conn() as conn:
-        conn.execute("UPDATE user_businesses SET last_collect_ts = ? WHERE user_id = ?", (now, user_id))
+        conn.execute(
+            "UPDATE user_businesses SET accrued = 0, last_collect_ts = ? WHERE user_id = ?",
+            (now, user_id),
+        )
         conn.execute("UPDATE users SET rub = rub + ? WHERE user_id = ?", (total, user_id))
         conn.commit()
     return total
+
+
+def create_dice_room(creator_id: int, creator_name: str, bet: int) -> int:
+    with get_conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO dice_rooms (creator_id, creator_name, bet, created_at) VALUES (?, ?, ?, ?)",
+            (creator_id, creator_name, bet, time.time()),
+        )
+        conn.commit()
+        return int(cur.lastrowid)
+
+
+def get_dice_rooms(limit: int = 10) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM dice_rooms ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def pop_dice_room(room_id: int) -> dict | None:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM dice_rooms WHERE id = ?", (room_id,)).fetchone()
+        if not row:
+            return None
+        conn.execute("DELETE FROM dice_rooms WHERE id = ?", (room_id,))
+        conn.commit()
+        return dict(row)
 
 
 def get_stats() -> tuple[int, int, int]:
