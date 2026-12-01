@@ -53,8 +53,18 @@ def init_db() -> None:
                 PRIMARY KEY (user_id, work_key)
             );
 
-            CREATE TABLE IF NOT EXISTS business (
-                user_id INTEGER PRIMARY KEY,
+            CREATE TABLE IF NOT EXISTS user_businesses (
+                user_id INTEGER NOT NULL,
+                biz_key TEXT NOT NULL,
+                level INTEGER NOT NULL DEFAULT 0,
+                accrued INTEGER NOT NULL DEFAULT 0,
+                last_collect_at REAL NOT NULL,
+                PRIMARY KEY (user_id, biz_key)
+            );
+
+            CREATE TABLE IF NOT EXISTS unique_businesses (
+                biz_key TEXT PRIMARY KEY,
+                owner_id INTEGER,
                 level INTEGER NOT NULL DEFAULT 0,
                 accrued INTEGER NOT NULL DEFAULT 0,
                 last_collect_at REAL NOT NULL
@@ -77,6 +87,16 @@ def init_db() -> None:
             INSERT OR IGNORE INTO casino_treasury (id, balance) VALUES (1, 0);
             """
         )
+        now = time.time()
+        for ub_key in ("taxi", "market", "casino", "bank"):
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO unique_businesses (biz_key, owner_id, level, accrued, last_collect_at)
+                VALUES (?, NULL, 0, 0, ?)
+                """,
+                (ub_key, now),
+            )
+        conn.commit()
 
 
 def _regen_stamina(
@@ -125,13 +145,6 @@ def ensure_user(user_id: int, username: Optional[str] = None) -> sqlite3.Row:
                     """,
                     (user_id, work_key, float(config.RESOURCE_STAMINA_MAX), now),
                 )
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO business (user_id, level, accrued, last_collect_at)
-                VALUES (?, 0, 0, ?)
-                """,
-                (user_id, now),
-            )
             conn.commit()
         elif username and row["username"] != username:
             conn.execute("UPDATE users SET username = ? WHERE user_id = ?", (username, user_id))
