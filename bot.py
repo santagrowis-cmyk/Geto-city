@@ -25,8 +25,6 @@ dp = Dispatcher()
 
 CRAFT_COST_RUB = 1000
 
-# Шансы крафта (сумма ровно 100.00%):
-# Мифик 0.01%, Легенда 1.00%, Эпик 5.00%, Редкий 30.00%, Обычный 50.00%, Ничего 13.99%
 CRAFT_TABLE = [
     ("mythic", "⚡ Мифический предмет", 0.01),
     ("legendary", "🔥 Легендарный предмет", 1.00),
@@ -43,7 +41,13 @@ ITEM_TITLES = {
     "rare": "💙 Редкий предмет",
     "common": "🤍 Обычный предмет",
     "ore": "🪨 Руда",
-    "wood": "🪵 Древесина",
+    "metal": "⚙️ Металл",
+    "crop": "🌾 Урожай",
+    "scrap": "🔩 Стройматериал",
+    "cargo": "📦 Груз",
+    "cashbag": "💼 Инкасс-сумка",
+    "part": "🔧 Запчасть",
+    "contract": "📄 Контракт",
 }
 
 PERSONAL_BIZ = {
@@ -96,53 +100,135 @@ LIMITED_BIZ = {
     },
 }
 
+# КД работ (в секундах):
+# Шахта — 3с, Завод — 4с, Ферма — 5с, Строитель — 8с,
+# Дальнобойщик — 10с, Инкассатор — 12с, Автомеханик — 15с, Автосалон (дилер) — 20с.
 JOBS = {
     "mine": {
         "title": "⛏ Шахта",
         "action": "⚒ Копать",
         "req_lvl": 1,
-        "sec": 3,
-        "cd": 4,
-        "pay": 150,
+        "sec": 2,
+        "cd": 3,
+        "min_pay": 100,
+        "max_pay": 250,
         "xp": 40,
+        "stamina_cost": 5.0,
         "res_key": "ore",
         "res_work": "mine",
+        "drop_chance": 65.0,
+        "item_desc": "Руда — ресурс из шахты, можно продать на рынке.",
+        "biz": None,
+    },
+    "factory": {
+        "title": "🏭 Завод",
+        "action": "⚙️ Работать на станке",
+        "req_lvl": 3,
+        "sec": 2,
+        "cd": 4,
+        "min_pay": 250,
+        "max_pay": 500,
+        "xp": 80,
+        "stamina_cost": 6.0,
+        "res_key": "metal",
+        "res_work": "factory",
+        "drop_chance": 55.0,
+        "item_desc": "Металл — ресурс с завода, можно продать на рынке.",
+        "biz": None,
+    },
+    "farm": {
+        "title": "🌾 Ферма",
+        "action": "🚜 Собирать урожай",
+        "req_lvl": 5,
+        "sec": 2,
+        "cd": 5,
+        "min_pay": 450,
+        "max_pay": 850,
+        "xp": 130,
+        "stamina_cost": 7.0,
+        "res_key": "crop",
+        "res_work": "farm",
+        "drop_chance": 50.0,
+        "item_desc": "Урожай — ресурс с фермы, можно продать на рынке.",
         "biz": None,
     },
     "builder": {
         "title": "🧱 Строитель",
-        "action": "🛠 Работать",
+        "action": "🛠 Строить",
         "req_lvl": 8,
-        "sec": 4,
-        "cd": 5,
-        "pay": 1200,
+        "sec": 3,
+        "cd": 8,
+        "min_pay": 900,
+        "max_pay": 1600,
         "xp": 220,
-        "res_key": None,
+        "stamina_cost": 8.0,
+        "res_key": "scrap",
         "res_work": None,
+        "drop_chance": 45.0,
+        "item_desc": "Стройматериал — попутный ресурс со стройки, можно продать на рынке.",
         "biz": "construction",
     },
     "trucker": {
         "title": "🚛 Дальнобойщик",
         "action": "🚚 В рейс",
         "req_lvl": 10,
-        "sec": 5,
-        "cd": 6,
-        "pay": 2000,
+        "sec": 3,
+        "cd": 10,
+        "min_pay": 1600,
+        "max_pay": 2600,
         "xp": 320,
-        "res_key": None,
+        "stamina_cost": 10.0,
+        "res_key": "cargo",
         "res_work": None,
+        "drop_chance": 40.0,
+        "item_desc": "Груз — бонусный груз из рейса, можно продать на рынке.",
         "biz": "freight",
     },
-    "dealer": {
-        "title": "🚘 Автосалон",
-        "action": "💼 Проводить сделку",
-        "req_lvl": 20,
-        "sec": 6,
-        "cd": 7,
-        "pay": 9500,
-        "xp": 1200,
-        "res_key": None,
+    "collector": {
+        "title": "🛡 Инкассатор",
+        "action": "💼 Перевезти кассу",
+        "req_lvl": 14,
+        "sec": 3,
+        "cd": 12,
+        "min_pay": 3200,
+        "max_pay": 5200,
+        "xp": 550,
+        "stamina_cost": 12.0,
+        "res_key": "cashbag",
         "res_work": None,
+        "drop_chance": 35.0,
+        "item_desc": "Инкасс-сумка — редкий трофей с маршрута, можно продать на рынке.",
+        "biz": "bank",
+    },
+    "mechanic": {
+        "title": "🔧 Автомеханик",
+        "action": "🔩 Починить авто",
+        "req_lvl": 17,
+        "sec": 3,
+        "cd": 15,
+        "min_pay": 5000,
+        "max_pay": 8200,
+        "xp": 850,
+        "stamina_cost": 13.0,
+        "res_key": "part",
+        "res_work": None,
+        "drop_chance": 30.0,
+        "item_desc": "Запчасть — деталь со смены автомеханика, можно продать на рынке.",
+        "biz": "taxi",
+    },
+    "dealer": {
+        "title": "🚘 Автосалон (Дилер)",
+        "action": "🤝 Провести сделку",
+        "req_lvl": 20,
+        "sec": 4,
+        "min_pay": 7500,
+        "max_pay": 12000,
+        "xp": 1200,
+        "stamina_cost": 15.0,
+        "res_key": "contract",
+        "res_work": None,
+        "drop_chance": 25.0,
+        "item_desc": "Контракт — редкий бонус со сделки в автосалоне, можно продать на рынке.",
         "biz": "dealership",
     },
 }
@@ -152,7 +238,8 @@ DONATE_SHOP = {
     "food_10": {"title": "🍔🍖 Хавчик (10+10)", "usd": 4, "rub": 0, "food": 10},
 }
 
-cd_until: dict[int, float] = {}
+# Хранит время окончания КД по ключу: (user_id, job_key) -> timestamp
+job_cd_until: dict[tuple[int, str], float] = {}
 busy: set[int] = set()
 
 
@@ -316,11 +403,14 @@ def guide_text() -> str:
 
 async def show_jobs(msg: Message, uid: int, edit: bool = False) -> None:
     lvl = int(db.ensure_user(uid)["level"])
-    lines = [f"🛠 <b>Работы</b> (твой уровень: <b>{lvl}</b>)\nВыбери работу:"]
+    now = time.time()
+    lines = [f"🛠 <b>Работы</b> (твой уровень: <b>{lvl}</b>)\nНажми на работу, чтобы посмотреть инфо и начать:"]
     rows = []
     for key, j in JOBS.items():
         mark = "✅" if lvl >= int(j["req_lvl"]) else "🔒"
-        lines.append(f"{mark} [{j['req_lvl']} ур.] {j['title']} — {j['pay']}р ({j['sec']}с)")
+        rem = max(0.0, job_cd_until.get((uid, key), 0.0) - now)
+        cd_mark = f" [КД {rem:.0f}с]" if rem > 0 else f" [КД {j['cd']}с]"
+        lines.append(f"{mark} [{j['req_lvl']} ур.] {j['title']} — {j['min_pay']}..{j['max_pay']}р{cd_mark}")
         rows.append([InlineKeyboardButton(text=f"{mark} {j['title']}", callback_data=f"jb:open:{key}")])
     rows.append([InlineKeyboardButton(text="🏠 В главное меню", callback_data="go:home")])
     txt = "\n".join(lines)
@@ -334,15 +424,26 @@ async def show_jobs(msg: Message, uid: int, edit: bool = False) -> None:
 async def show_job_card(msg: Message, uid: int, job_key: str, edit: bool = True) -> None:
     u = db.ensure_user(uid)
     j = JOBS[job_key]
-    res_txt = ""
-    if j["res_work"]:
-        rst = db.get_resource_stamina(uid, j["res_work"])
-        res_txt = f"\nСтамина локации: <b>{int(rst)}/100</b>"
+    item_name = ITEM_TITLES[j["res_key"]]
+    now = time.time()
+    rem = max(0.0, job_cd_until.get((uid, job_key), 0.0) - now)
+    cd_status = f"осталось <b>{rem:.1f} сек.</b>" if rem > 0 else "<b>готово</b>"
+    stamina_line = (
+        f"Стамина локации: <b>{int(db.get_resource_stamina(uid, j['res_work']))}/100</b> (тратится {int(j['stamina_cost'])})"
+        if j["res_work"]
+        else f"Основная стамина: <b>{int(u['main_stamina'])}/100</b> (тратится {int(j['stamina_cost'])})"
+    )
     txt = (
         f"🛠 <b>{j['title']}</b>\n"
-        f"Требуемый уровень: <b>{j['req_lvl']}</b> (у тебя <b>{u['level']}</b>)\n"
-        f"Оплата: <b>{j['pay']} руб.</b> | Опыт: <b>+{j['xp']} XP</b>\n"
-        f"Время смены: <b>{j['sec']} сек.</b> | КД: <b>{j['cd']} сек.</b>{res_txt}"
+        "──────────────────────\n"
+        f"Нужный уровень: <b>{j['req_lvl']}</b> (у тебя <b>{u['level']}</b>)\n"
+        f"Выплата за смену: <b>{j['min_pay']} — {j['max_pay']} руб.</b>\n"
+        f"Опыт за смену: <b>+{j['xp']} XP</b> | Время: <b>{j['sec']} сек.</b>\n"
+        f"КД работы: <b>{j['cd']} сек.</b> ({cd_status})\n"
+        f"{stamina_line}\n\n"
+        f"<b>Предмет / ресурс:</b> {item_name}\n"
+        f"Шанс выпадения: <b>{j['drop_chance']}%</b>\n"
+        f"Что даёт: {j['item_desc']}"
     )
     kb = job_action_kb(job_key)
     if edit:
@@ -547,10 +648,23 @@ async def cb_jb_run(call: CallbackQuery) -> None:
     if uid in busy:
         await call.answer("Ты уже на смене!", show_alert=True)
         return
+
     now = time.time()
-    if now < cd_until.get(uid, 0.0):
-        await call.answer(f"КД ещё {cd_until[uid] - now:.1f}с", show_alert=True)
+    cd_rem = job_cd_until.get((uid, job_key), 0.0) - now
+    if cd_rem > 0:
+        await call.answer(f"КД работы: ещё {cd_rem:.1f} сек.", show_alert=True)
         return
+
+    st_cost = float(j["stamina_cost"])
+    if j["res_work"]:
+        rst = db.get_resource_stamina(uid, j["res_work"])
+        if rst < st_cost:
+            await call.answer("Не хватает стамины локации!", show_alert=True)
+            return
+    else:
+        if float(u["main_stamina"]) < st_cost:
+            await call.answer("Не хватает основной стамины!", show_alert=True)
+            return
 
     busy.add(uid)
     await call.answer()
@@ -560,23 +674,29 @@ async def cb_jb_run(call: CallbackQuery) -> None:
     finally:
         busy.discard(uid)
 
-    cd_until[uid] = time.time() + float(j["cd"])
+    job_cd_until[(uid, job_key)] = time.time() + float(j["cd"])
 
-    if j["res_key"] and j["res_work"]:
+    if j["res_work"]:
         rst = db.get_resource_stamina(uid, j["res_work"])
-        if rst >= 5.0:
-            db.set_resource_stamina(uid, j["res_work"], rst - 5.0)
-            db.add_item(uid, j["res_key"], 1)
+        db.set_resource_stamina(uid, j["res_work"], rst - st_cost)
+    else:
+        db.set_main_stamina(uid, float(u["main_stamina"]) - st_cost)
+
+    pay = random.randint(int(j["min_pay"]), int(j["max_pay"]))
+    dropped = random.uniform(0.0, 100.0) <= float(j["drop_chance"])
+    drop_line = ""
+    if dropped and j["res_key"]:
+        db.add_item(uid, j["res_key"], 1)
+        drop_line = f"\n📦 Выпало: <b>{ITEM_TITLES[j['res_key']]} +1</b>"
 
     if j["biz"]:
-        credit_limited_biz(j["biz"], int(round(j["pay"] * 0.05)))
+        credit_limited_biz(j["biz"], int(round(pay * 0.05)))
     if int(j["req_lvl"]) > 1:
-        credit_limited_biz("taxi", int(round(j["pay"] * 0.03)))
+        credit_limited_biz("taxi", int(round(pay * 0.03)))
 
-    lvl_txt = add_xp_rub(uid, int(j["pay"]), int(j["xp"]))
-    res_drop_txt = f"\n📦 Добыто: <b>{ITEM_TITLES[j['res_key']]} +1</b>" if j["res_key"] else ""
+    lvl_txt = add_xp_rub(uid, pay, int(j["xp"]))
     await call.message.edit_text(
-        f"✅ <b>{j['title']}</b>\n💵 +{j['pay']} руб. | ✨ +{j['xp']} XP | ⏱ КД {j['cd']}с{res_drop_txt}{lvl_txt}",
+        f"✅ <b>{j['title']}</b>\n💵 +{pay} руб. | ✨ +{j['xp']} XP | ⏱ КД {j['cd']}с{drop_line}{lvl_txt}",
         reply_markup=job_action_kb(job_key),
         parse_mode="HTML",
     )
