@@ -6,6 +6,16 @@ import config
 
 DB_PATH = "geto_city.db"
 
+UNIQUE_BIZ_KEYS = (
+    "casino",
+    "bank",
+    "taxi",
+    "freight",
+    "construction",
+    "dealership",
+    "market",
+)
+
 
 def get_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
@@ -21,6 +31,7 @@ def init_db() -> None:
                 user_id INTEGER PRIMARY KEY,
                 username TEXT,
                 balance INTEGER NOT NULL DEFAULT 100,
+                dollars INTEGER NOT NULL DEFAULT 0,
                 bank INTEGER NOT NULL DEFAULT 0,
                 level INTEGER NOT NULL DEFAULT 1,
                 xp INTEGER NOT NULL DEFAULT 0,
@@ -67,10 +78,19 @@ def init_db() -> None:
                 owner_id INTEGER,
                 level INTEGER NOT NULL DEFAULT 0,
                 accrued INTEGER NOT NULL DEFAULT 0,
-                last_collect_at REAL NOT NULL
+                sell_price INTEGER
             );
 
             CREATE TABLE IF NOT EXISTS market_lots (
+                lot_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                seller_id INTEGER NOT NULL,
+                item_key TEXT NOT NULL,
+                qty INTEGER NOT NULL,
+                price_per_unit INTEGER NOT NULL,
+                created_at REAL NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS craft_market_lots (
                 lot_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 seller_id INTEGER NOT NULL,
                 item_key TEXT NOT NULL,
@@ -87,14 +107,21 @@ def init_db() -> None:
             INSERT OR IGNORE INTO casino_treasury (id, balance) VALUES (1, 0);
             """
         )
-        now = time.time()
-        for ub_key in ("taxi", "market", "casino", "bank"):
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+        if "dollars" not in cols:
+            conn.execute("ALTER TABLE users ADD COLUMN dollars INTEGER NOT NULL DEFAULT 0")
+
+        ucols = [r["name"] for r in conn.execute("PRAGMA table_info(unique_businesses)").fetchall()]
+        if "sell_price" not in ucols:
+            conn.execute("ALTER TABLE unique_businesses ADD COLUMN sell_price INTEGER")
+
+        for ub_key in UNIQUE_BIZ_KEYS:
             conn.execute(
                 """
-                INSERT OR IGNORE INTO unique_businesses (biz_key, owner_id, level, accrued, last_collect_at)
-                VALUES (?, NULL, 0, 0, ?)
+                INSERT OR IGNORE INTO unique_businesses (biz_key, owner_id, level, accrued, sell_price)
+                VALUES (?, NULL, 0, 0, NULL)
                 """,
-                (ub_key, now),
+                (ub_key,),
             )
         conn.commit()
 
@@ -122,9 +149,9 @@ def ensure_user(user_id: int, username: Optional[str] = None) -> sqlite3.Row:
             conn.execute(
                 """
                 INSERT INTO users (
-                    user_id, username, balance, bank, level, xp,
+                    user_id, username, balance, dollars, bank, level, xp,
                     small_food, big_food, main_stamina, main_stamina_updated_at, created_at
-                ) VALUES (?, ?, ?, 0, 1, 0, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, 0, 0, 1, 0, ?, ?, ?, ?, ?)
                 """,
                 (
                     user_id,
