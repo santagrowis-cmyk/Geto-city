@@ -1,326 +1,290 @@
 import sqlite3
 import time
-from typing import Dict, Optional
 
-import config
-
-DB_PATH = "geto_city.db"
-
-UNIQUE_BIZ_KEYS = (
-    "casino",
-    "bank",
-    "taxi",
-    "freight",
-    "construction",
-    "dealership",
-    "market",
-)
+DB_PATH = "game_bot.db"
+STAMINA_REGEN_SEC = 120  # +1 стамина каждые 2 минуты
 
 
-def get_connection() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+def get_conn():
+    conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
 
 
-def init_db() -> None:
-    with get_connection() as conn:
+def init_db():
+    with get_conn() as conn:
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS users (
                 user_id INTEGER PRIMARY KEY,
-                username TEXT,
-                custom_nick TEXT,
-                last_nick_change_at REAL NOT NULL DEFAULT 0.0,
-                daily_streak INTEGER NOT NULL DEFAULT 0,
-                last_daily_at REAL NOT NULL DEFAULT 0.0,
-                balance INTEGER NOT NULL DEFAULT 100,
-                dollars INTEGER NOT NULL DEFAULT 0,
-                bank INTEGER NOT NULL DEFAULT 0,
-                level INTEGER NOT NULL DEFAULT 1,
-                xp INTEGER NOT NULL DEFAULT 0,
-                small_food INTEGER NOT NULL DEFAULT 1,
-                big_food INTEGER NOT NULL DEFAULT 1,
-                main_stamina REAL NOT NULL DEFAULT 100.0,
-                main_stamina_updated_at REAL NOT NULL,
-                created_at REAL NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS resource_stamina (
-                user_id INTEGER NOT NULL,
-                work_key TEXT NOT NULL,
-                stamina REAL NOT NULL DEFAULT 100.0,
-                updated_at REAL NOT NULL,
-                PRIMARY KEY (user_id, work_key)
+                nickname TEXT DEFAULT 'Игрок',
+                rub INTEGER DEFAULT 1000,
+                usd INTEGER DEFAULT 0,
+                bank INTEGER DEFAULT 0,
+                stamina INTEGER DEFAULT 100,
+                max_stamina INTEGER DEFAULT 100,
+                last_stamina_ts REAL DEFAULT 0,
+                last_bank_ts REAL DEFAULT 0,
+                last_daily_ts REAL DEFAULT 0,
+                daily_streak INTEGER DEFAULT 0,
+                last_nick_ts REAL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS inventory (
-                user_id INTEGER NOT NULL,
-                item_key TEXT NOT NULL,
-                qty INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (user_id, item_key)
-            );
-
-            CREATE TABLE IF NOT EXISTS tools (
-                user_id INTEGER NOT NULL,
-                work_key TEXT NOT NULL,
-                tier TEXT,
-                PRIMARY KEY (user_id, work_key)
-            );
-
-            CREATE TABLE IF NOT EXISTS user_businesses (
-                user_id INTEGER NOT NULL,
-                biz_key TEXT NOT NULL,
-                level INTEGER NOT NULL DEFAULT 0,
-                accrued INTEGER NOT NULL DEFAULT 0,
-                last_collect_at REAL NOT NULL,
-                PRIMARY KEY (user_id, biz_key)
-            );
-
-            CREATE TABLE IF NOT EXISTS unique_businesses (
-                biz_key TEXT PRIMARY KEY,
-                owner_id INTEGER,
-                level INTEGER NOT NULL DEFAULT 0,
-                accrued INTEGER NOT NULL DEFAULT 0,
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER,
+                name TEXT,
+                rarity TEXT,
                 sell_price INTEGER
             );
 
-            CREATE TABLE IF NOT EXISTS market_lots (
-                lot_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                seller_id INTEGER NOT NULL,
-                item_key TEXT NOT NULL,
-                qty INTEGER NOT NULL,
-                price_per_unit INTEGER NOT NULL,
-                created_at REAL NOT NULL
+            CREATE TABLE IF NOT EXISTS user_businesses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER,
+                biz_key TEXT,
+                name TEXT,
+                hourly_income INTEGER,
+                last_collect_ts REAL
             );
 
-            CREATE TABLE IF NOT EXISTS craft_market_lots (
-                lot_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                seller_id INTEGER NOT NULL,
-                item_key TEXT NOT NULL,
-                qty INTEGER NOT NULL,
-                price_per_unit INTEGER NOT NULL,
-                created_at REAL NOT NULL
+            CREATE TABLE IF NOT EXISTS market (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                seller_id INTEGER,
+                item_name TEXT,
+                rarity TEXT,
+                price INTEGER
             );
-
-            CREATE TABLE IF NOT EXISTS casino_treasury (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                balance INTEGER NOT NULL DEFAULT 0
-            );
-
-            INSERT OR IGNORE INTO casino_treasury (id, balance) VALUES (1, 0);
             """
         )
-        cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
-        if "dollars" not in cols:
-            conn.execute("ALTER TABLE users ADD COLUMN dollars INTEGER NOT NULL DEFAULT 0")
-        if "custom_nick" not in cols:
-            conn.execute("ALTER TABLE users ADD COLUMN custom_nick TEXT")
-        if "last_nick_change_at" not in cols:
-            conn.execute("ALTER TABLE users ADD COLUMN last_nick_change_at REAL NOT NULL DEFAULT 0.0")
-        if "daily_streak" not in cols:
-            conn.execute("ALTER TABLE users ADD COLUMN daily_streak INTEGER NOT NULL DEFAULT 0")
-        if "last_daily_at" not in cols:
-            conn.execute("ALTER TABLE users ADD COLUMN last_daily_at REAL NOT NULL DEFAULT 0.0")
-
-        ucols = [r["name"] for r in conn.execute("PRAGMA table_info(unique_businesses)").fetchall()]
-        if "sell_price" not in ucols:
-            conn.execute("ALTER TABLE unique_businesses ADD COLUMN sell_price INTEGER")
-
-        for ub_key in UNIQUE_BIZ_KEYS:
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO unique_businesses (biz_key, owner_id, level, accrued, sell_price)
-                VALUES (?, NULL, 0, 0, NULL)
-                """,
-                (ub_key,),
-            )
-        conn.commit()
 
 
-def _regen_stamina(
-    current: float,
-    max_val: float,
-    regen_seconds: float,
-    updated_at: float,
-    now: float,
-) -> tuple[float, float]:
-    if current >= max_val:
-        return max_val, now
-    elapsed = max(0.0, now - updated_at)
-    restored = (elapsed / regen_seconds) * max_val
-    new_val = min(max_val, current + restored)
-    return new_val, now
-
-
-def ensure_user(user_id: int, username: Optional[str] = None) -> sqlite3.Row:
+def get_user(user_id: int, default_name: str = "Игрок") -> dict:
     now = time.time()
-    with get_connection() as conn:
+    with get_conn() as conn:
         row = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
-        if row is None:
+        if not row:
             conn.execute(
                 """
-                INSERT INTO users (
-                    user_id, username, custom_nick, last_nick_change_at,
-                    daily_streak, last_daily_at, balance, dollars, bank, level, xp,
-                    small_food, big_food, main_stamina, main_stamina_updated_at, created_at
-                ) VALUES (?, ?, NULL, 0.0, 0, 0.0, ?, 0, 0, 1, 0, ?, ?, ?, ?, ?)
+                INSERT INTO users (user_id, nickname, last_stamina_ts, last_bank_ts)
+                VALUES (?, ?, ?, ?)
                 """,
-                (
-                    user_id,
-                    username,
-                    config.START_RUBLES,
-                    config.START_SMALL_FOOD,
-                    config.START_BIG_FOOD,
-                    float(config.MAIN_STAMINA_MAX),
-                    now,
-                    now,
-                ),
-            )
-            for work_key in ("mine", "factory", "farm"):
-                conn.execute(
-                    """
-                    INSERT OR IGNORE INTO resource_stamina (user_id, work_key, stamina, updated_at)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (user_id, work_key, float(config.RESOURCE_STAMINA_MAX), now),
-                )
-            conn.commit()
-        elif username and row["username"] != username:
-            conn.execute("UPDATE users SET username = ? WHERE user_id = ?", (username, user_id))
-            conn.commit()
-
-        row = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
-        regen_stamina, _ = _regen_stamina(
-            float(row["main_stamina"]),
-            float(config.MAIN_STAMINA_MAX),
-            float(config.MAIN_STAMINA_REGEN_SECONDS),
-            float(row["main_stamina_updated_at"]),
-            now,
-        )
-        if abs(regen_stamina - float(row["main_stamina"])) > 1e-6 or now - float(row["main_stamina_updated_at"]) >= 1.0:
-            conn.execute(
-                "UPDATE users SET main_stamina = ?, main_stamina_updated_at = ? WHERE user_id = ?",
-                (regen_stamina, now, user_id),
+                (user_id, default_name[:20], now, now),
             )
             conn.commit()
             row = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
-        return row
 
+        user = dict(row)
 
-def get_resource_stamina(user_id: int, work_key: str) -> float:
-    now = time.time()
-    ensure_user(user_id)
-    with get_connection() as conn:
-        row = conn.execute(
-            "SELECT stamina, updated_at FROM resource_stamina WHERE user_id = ? AND work_key = ?",
-            (user_id, work_key),
-        ).fetchone()
-        if row is None:
-            conn.execute(
-                "INSERT INTO resource_stamina (user_id, work_key, stamina, updated_at) VALUES (?, ?, ?, ?)",
-                (user_id, work_key, float(config.RESOURCE_STAMINA_MAX), now),
-            )
+        # Регенерация стамины
+        if user["stamina"] < user["max_stamina"]:
+            elapsed = now - user["last_stamina_ts"]
+            regen = int(elapsed // STAMINA_REGEN_SEC)
+            if regen > 0:
+                new_stamina = min(user["max_stamina"], user["stamina"] + regen)
+                new_ts = now if new_stamina == user["max_stamina"] else user["last_stamina_ts"] + regen * STAMINA_REGEN_SEC
+                conn.execute(
+                    "UPDATE users SET stamina = ?, last_stamina_ts = ? WHERE user_id = ?",
+                    (new_stamina, new_ts, user_id),
+                )
+                conn.commit()
+                user["stamina"] = new_stamina
+                user["last_stamina_ts"] = new_ts
+        else:
+            conn.execute("UPDATE users SET last_stamina_ts = ? WHERE user_id = ?", (now, user_id))
             conn.commit()
-            return float(config.RESOURCE_STAMINA_MAX)
+            user["last_stamina_ts"] = now
 
-        val, _ = _regen_stamina(
-            float(row["stamina"]),
-            float(config.RESOURCE_STAMINA_MAX),
-            float(config.RESOURCE_STAMINA_REGEN_SECONDS),
-            float(row["updated_at"]),
-            now,
-        )
+        return user
+
+
+def update_user(user_id: int, **kwargs):
+    if not kwargs:
+        return
+    cols = ", ".join(f"{k} = ?" for k in kwargs)
+    vals = list(kwargs.values()) + [user_id]
+    with get_conn() as conn:
+        conn.execute(f"UPDATE users SET {cols} WHERE user_id = ?", vals)
+        conn.commit()
+
+
+def add_balance(user_id: int, rub: int = 0, usd: int = 0):
+    with get_conn() as conn:
         conn.execute(
-            "UPDATE resource_stamina SET stamina = ?, updated_at = ? WHERE user_id = ? AND work_key = ?",
-            (val, now, user_id, work_key),
+            "UPDATE users SET rub = rub + ?, usd = usd + ? WHERE user_id = ?",
+            (rub, usd, user_id),
         )
         conn.commit()
-        return val
 
 
-def set_resource_stamina(user_id: int, work_key: str, stamina: float) -> None:
+def spend_stamina(user_id: int, amount: int) -> bool:
+    user = get_user(user_id)
+    if user["stamina"] < amount:
+        return False
     now = time.time()
-    clamped = max(0.0, min(float(config.RESOURCE_STAMINA_MAX), stamina))
-    with get_connection() as conn:
-        conn.execute(
-            """
-            INSERT INTO resource_stamina (user_id, work_key, stamina, updated_at)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(user_id, work_key)
-            DO UPDATE SET stamina = excluded.stamina, updated_at = excluded.updated_at
-            """,
-            (user_id, work_key, clamped, now),
-        )
-        conn.commit()
+    new_stamina = user["stamina"] - amount
+    ts = now if user["stamina"] == user["max_stamina"] else user["last_stamina_ts"]
+    update_user(user_id, stamina=new_stamina, last_stamina_ts=ts)
+    return True
 
 
-def set_main_stamina(user_id: int, stamina: float) -> None:
+def calc_bank_interest(user_id: int) -> int:
+    user = get_user(user_id)
     now = time.time()
-    clamped = max(0.0, min(float(config.MAIN_STAMINA_MAX), stamina))
-    with get_connection() as conn:
+    if user["bank"] <= 0:
+        update_user(user_id, last_bank_ts=now)
+        return 0
+    days = int((now - user["last_bank_ts"]) // 86400)
+    if days > 0:
+        new_bank = int(user["bank"] * (1.03 ** days))
+        update_user(user_id, bank=new_bank, last_bank_ts=user["last_bank_ts"] + days * 86400)
+        return new_bank
+    return user["bank"]
+
+
+def add_item(user_id: int, name: str, rarity: str, sell_price: int):
+    with get_conn() as conn:
         conn.execute(
-            "UPDATE users SET main_stamina = ?, main_stamina_updated_at = ? WHERE user_id = ?",
-            (clamped, now, user_id),
+            "INSERT INTO inventory (user_id, name, rarity, sell_price) VALUES (?, ?, ?, ?)",
+            (user_id, name, rarity, sell_price),
         )
         conn.commit()
 
 
-def add_item(user_id: int, item_key: str, delta: int) -> int:
-    with get_connection() as conn:
-        row = conn.execute(
-            "SELECT qty FROM inventory WHERE user_id = ? AND item_key = ?",
-            (user_id, item_key),
-        ).fetchone()
-        current = int(row["qty"]) if row else 0
-        new_qty = max(0, current + delta)
-        conn.execute(
-            """
-            INSERT INTO inventory (user_id, item_key, qty)
-            VALUES (?, ?, ?)
-            ON CONFLICT(user_id, item_key) DO UPDATE SET qty = excluded.qty
-            """,
-            (user_id, item_key, new_qty),
-        )
-        conn.commit()
-        return new_qty
-
-
-def get_inventory(user_id: int) -> Dict[str, int]:
-    with get_connection() as conn:
+def get_inventory(user_id: int) -> list[dict]:
+    with get_conn() as conn:
         rows = conn.execute(
-            "SELECT item_key, qty FROM inventory WHERE user_id = ? AND qty > 0",
-            (user_id,),
+            "SELECT * FROM inventory WHERE user_id = ? ORDER BY id DESC", (user_id,)
         ).fetchall()
-        return {r["item_key"]: int(r["qty"]) for r in rows}
+        return [dict(r) for r in rows]
 
 
-def get_tool_tier(user_id: int, work_key: str) -> Optional[str]:
-    with get_connection() as conn:
+def sell_item_npc(user_id: int, item_id: int) -> tuple[bool, int, str]:
+    with get_conn() as conn:
         row = conn.execute(
-            "SELECT tier FROM tools WHERE user_id = ? AND work_key = ?",
-            (user_id, work_key),
+            "SELECT * FROM inventory WHERE id = ? AND user_id = ?", (item_id, user_id)
         ).fetchone()
-        return row["tier"] if row else None
+        if not row:
+            return False, 0, ""
+        conn.execute("DELETE FROM inventory WHERE id = ?", (item_id,))
+        conn.execute("UPDATE users SET rub = rub + ? WHERE user_id = ?", (row["sell_price"], user_id))
+        conn.commit()
+        return True, row["sell_price"], row["name"]
 
 
-def set_tool_tier(user_id: int, work_key: str, tier: str) -> None:
-    with get_connection() as conn:
+def list_item_market(user_id: int, item_id: int, price: int) -> tuple[bool, str]:
+    if price < 100:
+        return False, "Минимальная цена на рынке — 100 ₽."
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM inventory WHERE id = ? AND user_id = ?", (item_id, user_id)
+        ).fetchone()
+        if not row:
+            return False, "Предмет с таким ID не найден в инвентаре."
+        conn.execute("DELETE FROM inventory WHERE id = ?", (item_id,))
+        conn.execute(
+            "INSERT INTO market (seller_id, item_name, rarity, price) VALUES (?, ?, ?, ?)",
+            (user_id, row["name"], row["rarity"], price),
+        )
+        conn.commit()
+        return True, f"Выставлено на рынок: <b>{row['name']}</b> ({row['rarity']}) за {price:,} ₽."
+
+
+def get_market_listings(limit: int = 15) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM market ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def buy_market_listing(buyer_id: int, listing_id: int) -> tuple[bool, str]:
+    buyer = get_user(buyer_id)
+    with get_conn() as conn:
+        lot = conn.execute("SELECT * FROM market WHERE id = ?", (listing_id,)).fetchone()
+        if not lot:
+            return False, "Лот не найден или уже куплен."
+        if lot["seller_id"] == buyer_id:
+            return False, "Нельзя купить собственный лот."
+        if buyer["rub"] < lot["price"]:
+            return False, "Недостаточно рублей."
+
+        commission = int(lot["price"] * 0.05)
+        seller_gets = lot["price"] - commission
+        conn.execute("UPDATE users SET rub = rub - ? WHERE user_id = ?", (lot["price"], buyer_id))
+        conn.execute("UPDATE users SET rub = rub + ? WHERE user_id = ?", (seller_gets, lot["seller_id"]))
+        conn.execute(
+            "INSERT INTO inventory (user_id, name, rarity, sell_price) VALUES (?, ?, ?, ?)",
+            (buyer_id, lot["item_name"], lot["rarity"], max(100, lot["price"] // 2)),
+        )
+        conn.execute("DELETE FROM market WHERE id = ?", (listing_id,))
+        conn.commit()
+        return True, f"Куплено: <b>{lot['item_name']}</b> ({lot['rarity']}) за {lot['price']:,} ₽!"
+
+
+def count_business_owners(biz_key: str) -> int:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM user_businesses WHERE biz_key = ?", (biz_key,)
+        ).fetchone()
+        return row["cnt"]
+
+
+def get_user_businesses(user_id: int) -> list[dict]:
+    now = time.time()
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM user_businesses WHERE user_id = ?", (user_id,)
+        ).fetchall()
+        result = []
+        for r in rows:
+            d = dict(r)
+            hours = (now - d["last_collect_ts"]) / 3600.0
+            d["accrued"] = int(hours * d["hourly_income"])
+            result.append(d)
+        return result
+
+
+def buy_business(user_id: int, biz_key: str, name: str, price: int, hourly: int, currency: str = "rub", limit: int | None = None) -> tuple[bool, str]:
+    user = get_user(user_id)
+    if limit is not None and count_business_owners(biz_key) >= limit:
+        return False, "Лимит на этот бизнес исчерпан!"
+    if currency == "rub" and user["rub"] < price:
+        return False, "Недостаточно рублей."
+    if currency == "usd" and user["usd"] < price:
+        return False, "Недостаточно долларов ($)."
+
+    with get_conn() as conn:
+        if currency == "rub":
+            conn.execute("UPDATE users SET rub = rub - ? WHERE user_id = ?", (price, user_id))
+        else:
+            conn.execute("UPDATE users SET usd = usd - ? WHERE user_id = ?", (price, user_id))
         conn.execute(
             """
-            INSERT INTO tools (user_id, work_key, tier)
-            VALUES (?, ?, ?)
-            ON CONFLICT(user_id, work_key) DO UPDATE SET tier = excluded.tier
+            INSERT INTO user_businesses (user_id, biz_key, name, hourly_income, last_collect_ts)
+            VALUES (?, ?, ?, ?, ?)
             """,
-            (user_id, work_key, tier),
+            (user_id, biz_key, name, hourly, time.time()),
         )
         conn.commit()
+    return True, f"Ты купил бизнес <b>{name}</b>! Доход: {hourly:,} ₽/час."
 
 
-def add_casino_treasury(delta: int) -> None:
-    with get_connection() as conn:
-        conn.execute(
-            "UPDATE casino_treasury SET balance = MAX(0, balance + ?) WHERE id = 1",
-            (delta,),
-        )
+def collect_businesses(user_id: int) -> int:
+    bizes = get_user_businesses(user_id)
+    total = sum(b["accrued"] for b in bizes)
+    if total <= 0:
+        return 0
+    now = time.time()
+    with get_conn() as conn:
+        conn.execute("UPDATE user_businesses SET last_collect_ts = ? WHERE user_id = ?", (now, user_id))
+        conn.execute("UPDATE users SET rub = rub + ? WHERE user_id = ?", (total, user_id))
         conn.commit()
+    return total
+
+
+def get_stats() -> tuple[int, int, int]:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS u, COALESCE(SUM(rub), 0) AS r, COALESCE(SUM(usd), 0) AS d FROM users"
+        ).fetchone()
+        return row["u"], row["r"], row["d"]
