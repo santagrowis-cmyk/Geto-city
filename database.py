@@ -21,8 +21,10 @@ def init_db():
                 rub INTEGER DEFAULT 1000,
                 usd INTEGER DEFAULT 0,
                 bank INTEGER DEFAULT 0,
-                stamina INTEGER DEFAULT 100,
-                max_stamina INTEGER DEFAULT 100,
+                starter_stamina INTEGER DEFAULT 100,
+                max_starter_stamina INTEGER DEFAULT 100,
+                work_stamina INTEGER DEFAULT 100,
+                max_work_stamina INTEGER DEFAULT 100,
                 last_stamina_ts REAL DEFAULT 0,
                 last_bank_ts REAL DEFAULT 0,
                 last_daily_ts REAL DEFAULT 0,
@@ -42,7 +44,9 @@ def init_db():
                 user_id INTEGER,
                 name TEXT,
                 rarity TEXT,
-                sell_price INTEGER
+                sell_price INTEGER,
+                effect_type TEXT DEFAULT 'none',
+                effect_val INTEGER DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS user_businesses (
@@ -60,7 +64,9 @@ def init_db():
                 seller_id INTEGER,
                 item_name TEXT,
                 rarity TEXT,
-                price INTEGER
+                price INTEGER,
+                effect_type TEXT DEFAULT 'none',
+                effect_val INTEGER DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS dice_rooms (
@@ -68,14 +74,55 @@ def init_db():
                 creator_id INTEGER,
                 creator_name TEXT,
                 bet INTEGER,
+                max_players INTEGER DEFAULT 2,
                 created_at REAL
+            );
+
+            CREATE TABLE IF NOT EXISTS dice_room_players (
+                room_id INTEGER,
+                user_id INTEGER,
+                nickname TEXT,
+                roll INTEGER,
+                PRIMARY KEY (room_id, user_id)
             );
             """
         )
-        cols = [r["name"] for r in conn.execute("PRAGMA table_info(user_businesses)").fetchall()]
-        if "accrued" not in cols:
+
+        u_cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+        if "starter_stamina" not in u_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN starter_stamina INTEGER DEFAULT 100")
+        if "max_starter_stamina" not in u_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN max_starter_stamina INTEGER DEFAULT 100")
+        if "work_stamina" not in u_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN work_stamina INTEGER DEFAULT 100")
+        if "max_work_stamina" not in u_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN max_work_stamina INTEGER DEFAULT 100")
+        if "stamina" in u_cols:
+            conn.execute(
+                """
+                UPDATE users
+                SET starter_stamina = COALESCE(stamina, starter_stamina),
+                    work_stamina = COALESCE(stamina, work_stamina)
+                """
+            )
+
+        inv_cols = [r["name"] for r in conn.execute("PRAGMA table_info(inventory)").fetchall()]
+        if "effect_type" not in inv_cols:
+            conn.execute("ALTER TABLE inventory ADD COLUMN effect_type TEXT DEFAULT 'none'")
+        if "effect_val" not in inv_cols:
+            conn.execute("ALTER TABLE inventory ADD COLUMN effect_val INTEGER DEFAULT 0")
+
+        m_cols = [r["name"] for r in conn.execute("PRAGMA table_info(market)").fetchall()]
+        if "effect_type" not in m_cols:
+            conn.execute("ALTER TABLE market ADD COLUMN effect_type TEXT DEFAULT 'none'")
+        if "effect_val" not in m_cols:
+            conn.execute("ALTER TABLE market ADD COLUMN effect_val INTEGER DEFAULT 0")
+
+        b_cols = [r["name"] for r in conn.execute("PRAGMA table_info(user_businesses)").fetchall()]
+        if "accrued" not in b_cols:
             conn.execute("ALTER TABLE user_businesses ADD COLUMN accrued INTEGER DEFAULT 0")
-            conn.commit()
+
+        conn.commit()
 
 
 def get_user(user_id: int, default_name: str = "Игрок") -> dict:
@@ -95,27 +142,43 @@ def get_user(user_id: int, default_name: str = "Игрок") -> dict:
 
         user = dict(row)
 
-        if user["stamina"] < user["max_stamina"]:
-            elapsed = now - user["last_stamina_ts"]
-            regen = int(elapsed // STAMINA_REGEN_SEC)
-            if regen > 0:
-                new_stamina = min(user["max_stamina"], user["stamina"] + regen)
-                new_ts = (
-                    now
-                    if new_stamina == user["max_stamina"]
-                    else user["last_stamina_ts"] + regen * STAMINA_REGEN_SEC
-                )
-                conn.execute(
-                    "UPDATE users SET stamina = ?, last_stamina_ts = ? WHERE user_id = ?",
-                    (new_stamina, new_ts, user_id),
-                )
-                conn.commit()
-                user["stamina"] = new_stamina
-                user["last_stamina_ts"] = new_ts
+        elapsed = now - (user["last_stamina_ts"] or now)
+        regen = int(elapsed // STAMINA_REGEN_SEC) if elapsed > 0 else 0
+        new_st = user["starter_stamina"]
+        new_wk = user["work_stamina"]
+        changed = False
+
+        if regen > 0:
+            if new_st < user["max_starter_stamina"]:
+                new_st = min(user["max_starter_stamina"], new_st + regen)
+                changed = True
+            if new_wk < user["max_work_stamina"]:
+                new_wk = min(user["max_work_stamina"], new_wk + regen)
+                changed = True
+
+            if new_st >= user["max_starter_stamina"] and new_wk >= user["max_work_stamina"]:
+                new_ts = now
+            else:
+                new_ts = (user["last_stamina_ts"] or now) + regen * STAMINA_REGEN_SEC
+            changed = True
         else:
-            conn.execute("UPDATE users SET last_stamina_ts = ? WHERE user_id = ?", (now, user_id))
+            new_ts = user["last_stamina_ts"] or now
+            if new_st >= user["max_starter_stamina"] and new_wk >= user["max_work_stamina"]:
+                new_ts = now
+
+        if changed or new_ts != user["last_stamina_ts"]:
+            conn.execute(
+                """
+                UPDATE users
+                SET starter_stamina = ?, work_stamina = ?, last_stamina_ts = ?
+                WHERE user_id = ?
+                """,
+                (new_st, new_wk, new_ts, user_id),
+            )
             conn.commit()
-            user["last_stamina_ts"] = now
+            user["starter_stamina"] = new_st
+            user["work_stamina"] = new_wk
+            user["last_stamina_ts"] = new_ts
 
         return user
 
@@ -163,14 +226,21 @@ def add_resource(user_id: int, res_key: str, delta: int) -> int:
         return new_qty
 
 
-def spend_stamina(user_id: int, amount: int) -> bool:
+def spend_stamina(user_id: int, pool: str, amount: int) -> bool:
     user = get_user(user_id)
-    if user["stamina"] < amount:
+    field = "starter_stamina" if pool == "starter" else "work_stamina"
+    max_field = "max_starter_stamina" if pool == "starter" else "max_work_stamina"
+    if user[field] < amount:
         return False
+
     now = time.time()
-    new_stamina = user["stamina"] - amount
-    ts = now if user["stamina"] == user["max_stamina"] else user["last_stamina_ts"]
-    update_user(user_id, stamina=new_stamina, last_stamina_ts=ts)
+    was_full = (
+        user["starter_stamina"] >= user["max_starter_stamina"]
+        and user["work_stamina"] >= user["max_work_stamina"]
+    )
+    new_val = user[field] - amount
+    new_ts = now if was_full else (user["last_stamina_ts"] or now)
+    update_user(user_id, **{field: new_val, "last_stamina_ts": new_ts})
     return True
 
 
@@ -180,19 +250,33 @@ def calc_bank_interest(user_id: int) -> int:
     if user["bank"] <= 0:
         update_user(user_id, last_bank_ts=now)
         return 0
-    days = int((now - user["last_bank_ts"]) // 86400)
+    days = int((now - (user["last_bank_ts"] or now)) // 86400)
     if days > 0:
         new_bank = int(user["bank"] * (1.03 ** days))
-        update_user(user_id, bank=new_bank, last_bank_ts=user["last_bank_ts"] + days * 86400)
+        update_user(
+            user_id,
+            bank=new_bank,
+            last_bank_ts=(user["last_bank_ts"] or now) + days * 86400,
+        )
         return new_bank
     return user["bank"]
 
 
-def add_item(user_id: int, name: str, rarity: str, sell_price: int):
+def add_item(
+    user_id: int,
+    name: str,
+    rarity: str,
+    sell_price: int,
+    effect_type: str = "none",
+    effect_val: int = 0,
+):
     with get_conn() as conn:
         conn.execute(
-            "INSERT INTO inventory (user_id, name, rarity, sell_price) VALUES (?, ?, ?, ?)",
-            (user_id, name, rarity, sell_price),
+            """
+            INSERT INTO inventory (user_id, name, rarity, sell_price, effect_type, effect_val)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (user_id, name, rarity, sell_price, effect_type, effect_val),
         )
         conn.commit()
 
@@ -203,6 +287,42 @@ def get_inventory(user_id: int) -> list[dict]:
             "SELECT * FROM inventory WHERE user_id = ? ORDER BY id DESC", (user_id,)
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+def use_item(user_id: int, item_id: int) -> tuple[bool, str]:
+    u = get_user(user_id)
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM inventory WHERE id = ? AND user_id = ?", (item_id, user_id)
+        ).fetchone()
+        if not row:
+            return False, "Предмет с таким ID не найден."
+
+        eff_type = row["effect_type"]
+        eff_val = int(row["effect_val"] or 0)
+        name = row["name"]
+
+        if eff_type == "starter_stamina":
+            new_st = min(u["max_starter_stamina"], u["starter_stamina"] + eff_val)
+            conn.execute("DELETE FROM inventory WHERE id = ?", (item_id,))
+            conn.execute("UPDATE users SET starter_stamina = ? WHERE user_id = ?", (new_st, user_id))
+            conn.commit()
+            return True, f"Использовано <b>{name}</b>: начальная стамина теперь <b>{new_st}/{u['max_starter_stamina']}</b>."
+
+        if eff_type == "work_stamina":
+            new_wk = min(u["max_work_stamina"], u["work_stamina"] + eff_val)
+            conn.execute("DELETE FROM inventory WHERE id = ?", (item_id,))
+            conn.execute("UPDATE users SET work_stamina = ? WHERE user_id = ?", (new_wk, user_id))
+            conn.commit()
+            return True, f"Использовано <b>{name}</b>: стамина остальных работ теперь <b>{new_wk}/{u['max_work_stamina']}</b>."
+
+        if eff_type == "rub_bonus":
+            conn.execute("DELETE FROM inventory WHERE id = ?", (item_id,))
+            conn.execute("UPDATE users SET rub = rub + ? WHERE user_id = ?", (eff_val, user_id))
+            conn.commit()
+            return True, f"Активировано <b>{name}</b>: получено <b>+{eff_val:,} ₽</b>!"
+
+        return False, f"Предмет <b>{name}</b> не имеет активного эффекта — продай его через 🛒 Рынок."
 
 
 def sell_item_npc(user_id: int, item_id: int) -> tuple[bool, int, str]:
@@ -229,8 +349,18 @@ def list_item_market(user_id: int, item_id: int, price: int) -> tuple[bool, str]
             return False, "Предмет с таким ID не найден в инвентаре."
         conn.execute("DELETE FROM inventory WHERE id = ?", (item_id,))
         conn.execute(
-            "INSERT INTO market (seller_id, item_name, rarity, price) VALUES (?, ?, ?, ?)",
-            (user_id, row["name"], row["rarity"], price),
+            """
+            INSERT INTO market (seller_id, item_name, rarity, price, effect_type, effect_val)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                row["name"],
+                row["rarity"],
+                price,
+                row["effect_type"] or "none",
+                row["effect_val"] or 0,
+            ),
         )
         conn.commit()
         return True, f"Выставлено на рынок: <b>{row['name']}</b> ({row['rarity']}) за {price:,} ₽."
@@ -260,8 +390,18 @@ def buy_market_listing(buyer_id: int, listing_id: int) -> tuple[bool, str]:
         conn.execute("UPDATE users SET rub = rub - ? WHERE user_id = ?", (lot["price"], buyer_id))
         conn.execute("UPDATE users SET rub = rub + ? WHERE user_id = ?", (seller_gets, lot["seller_id"]))
         conn.execute(
-            "INSERT INTO inventory (user_id, name, rarity, sell_price) VALUES (?, ?, ?, ?)",
-            (buyer_id, lot["item_name"], lot["rarity"], max(100, lot["price"] // 2)),
+            """
+            INSERT INTO inventory (user_id, name, rarity, sell_price, effect_type, effect_val)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                buyer_id,
+                lot["item_name"],
+                lot["rarity"],
+                max(100, lot["price"] // 2),
+                lot["effect_type"] or "none",
+                lot["effect_val"] or 0,
+            ),
         )
         conn.execute("DELETE FROM market WHERE id = ?", (listing_id,))
         conn.commit()
@@ -298,7 +438,7 @@ def get_user_businesses(user_id: int) -> list[dict]:
         result = []
         for r in rows:
             d = dict(r)
-            hours = (now - d["last_collect_ts"]) / 3600.0
+            hours = (now - (d["last_collect_ts"] or now)) / 3600.0
             d["accrued"] = int(d.get("accrued") or 0) + int(hours * d["hourly_income"])
             result.append(d)
         return result
@@ -353,14 +493,25 @@ def collect_businesses(user_id: int) -> int:
     return total
 
 
-def create_dice_room(creator_id: int, creator_name: str, bet: int) -> int:
+def create_dice_room(creator_id: int, creator_name: str, bet: int, max_players: int) -> int:
     with get_conn() as conn:
         cur = conn.execute(
-            "INSERT INTO dice_rooms (creator_id, creator_name, bet, created_at) VALUES (?, ?, ?, ?)",
-            (creator_id, creator_name, bet, time.time()),
+            """
+            INSERT INTO dice_rooms (creator_id, creator_name, bet, max_players, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (creator_id, creator_name, bet, max_players, time.time()),
+        )
+        room_id = int(cur.lastrowid)
+        conn.execute(
+            """
+            INSERT INTO dice_room_players (room_id, user_id, nickname, roll)
+            VALUES (?, ?, ?, NULL)
+            """,
+            (room_id, creator_id, creator_name),
         )
         conn.commit()
-        return int(cur.lastrowid)
+        return room_id
 
 
 def get_dice_rooms(limit: int = 10) -> list[dict]:
@@ -368,17 +519,66 @@ def get_dice_rooms(limit: int = 10) -> list[dict]:
         rows = conn.execute(
             "SELECT * FROM dice_rooms ORDER BY id DESC LIMIT ?", (limit,)
         ).fetchall()
-        return [dict(r) for r in rows]
+        result = []
+        for r in rows:
+            d = dict(r)
+            cnt_row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM dice_room_players WHERE room_id = ?", (d["id"],)
+            ).fetchone()
+            d["players_count"] = cnt_row["cnt"]
+            result.append(d)
+        return result
 
 
-def pop_dice_room(room_id: int) -> dict | None:
+def get_dice_room_details(room_id: int) -> tuple[dict | None, list[dict]]:
     with get_conn() as conn:
-        row = conn.execute("SELECT * FROM dice_rooms WHERE id = ?", (room_id,)).fetchone()
-        if not row:
-            return None
+        room = conn.execute("SELECT * FROM dice_rooms WHERE id = ?", (room_id,)).fetchone()
+        if not room:
+            return None, []
+        players = conn.execute(
+            "SELECT * FROM dice_room_players WHERE room_id = ? ORDER BY rowid ASC", (room_id,)
+        ).fetchall()
+        return dict(room), [dict(p) for p in players]
+
+
+def join_dice_room(room_id: int, user_id: int, nickname: str) -> tuple[bool, str, list[dict]]:
+    room, players = get_dice_room_details(room_id)
+    if not room:
+        return False, "Комната не найдена.", []
+    if any(p["user_id"] == user_id for p in players):
+        return False, "Ты уже в этой комнате.", players
+    if len(players) >= room["max_players"]:
+        return False, "В комнате уже набрано максимум игроков.", players
+
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO dice_room_players (room_id, user_id, nickname, roll)
+            VALUES (?, ?, ?, NULL)
+            """,
+            (room_id, user_id, nickname),
+        )
+        conn.commit()
+    _, updated_players = get_dice_room_details(room_id)
+    return True, "OK", updated_players
+
+
+def set_dice_roll(room_id: int, user_id: int, roll: int) -> list[dict]:
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE dice_room_players SET roll = ? WHERE room_id = ? AND user_id = ?",
+            (roll, room_id, user_id),
+        )
+        conn.commit()
+    _, players = get_dice_room_details(room_id)
+    return players
+
+
+def delete_dice_room(room_id: int):
+    with get_conn() as conn:
+        conn.execute("DELETE FROM dice_room_players WHERE room_id = ?", (room_id,))
         conn.execute("DELETE FROM dice_rooms WHERE id = ?", (room_id,))
         conn.commit()
-        return dict(row)
 
 
 def get_stats() -> tuple[int, int, int]:
