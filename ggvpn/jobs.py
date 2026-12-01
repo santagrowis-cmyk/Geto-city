@@ -30,10 +30,7 @@ def _add_xp_rub(uid: int, rub: int, xp_gain: int) -> str:
         lvl += 1
         leveled.append(lvl)
     with db.get_connection() as conn:
-        conn.execute(
-            "UPDATE users SET balance = ?, level = ?, xp = ? WHERE user_id = ?",
-            (bal, lvl, xp, uid),
-        )
+        conn.execute("UPDATE users SET balance=?, level=?, xp=? WHERE user_id=?", (bal, lvl, xp, uid))
         conn.commit()
     return "".join(f"\n🎉 <b>Новый уровень: {l}!</b>" for l in leveled)
 
@@ -79,7 +76,6 @@ async def cb_jb_do(call: CallbackQuery) -> None:
 
     cd_until[uid] = time.time() + float(j["cd"])
     if j["biz"]:
-        # Бонус владельцу лимитированного бизнеса идёт сверху, не урезая выплату работнику
         credit_limited_biz(j["biz"], int(round(j["pay"] * 0.05)))
     if req_l > 1:
         credit_limited_biz("taxi", int(round(j["pay"] * 0.03)))
