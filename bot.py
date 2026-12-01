@@ -22,8 +22,8 @@ from aiogram.types import (
 import database as db
 
 # ================== НАСТРОЙКИ ==================
-BOT_TOKEN = os.getenv("9178367096:AAGj8gg1FK6V8ImDEg-I8rNv_im89PyteQo"   ВСТАВЬ_СЮДА_СВОЙ_ТОКЕН")
-ADMIN_ID = int(os.getenv("8850597544"))  # <-- Впиши свой Telegram ID
+BOT_TOKEN = "9178367096:AAGj8gg1FK6V8ImDEg-I8rNv_im89PyteQo"
+ADMIN_ID = 8850597544
 
 # ================== ИГРОВЫЕ ДАННЫЕ ==================
 JOBS = {
@@ -959,7 +959,7 @@ async def start_health_server():
 
 
 async def main():
-    if BOT_TOKEN == "ВСТАВЬ_СЮДА_СВОЙ_ТОКЕН":
+    if not BOT_TOKEN or BOT_TOKEN == "ВСТАВЬ_СЮДА_СВОЙ_ТОКЕН":
         raise RuntimeError("Вставь токен бота в BOT_TOKEN!")
 
     db.init_db()
