@@ -3,7 +3,7 @@ import logging
 import os
 import random
 import time
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart
@@ -83,8 +83,11 @@ BUSINESS_HOURLY_INCOME = {
     5: 15000,
 }
 
-user_cooldowns: Dict[tuple[int, str], float] = {}
+# Единый КД на работу для игрока и флаг активной смены
+user_work_cd_until: Dict[int, float] = {}
+active_work_users: set[int] = set()
 claimed_bonuses: set[tuple[int, int]] = set()
+active_bj_games: Dict[int, dict] = {}
 
 
 class GameStates(StatesGroup):
@@ -200,6 +203,44 @@ def _render_profile(user_id: int, username: Optional[str]) -> str:
     )
 
 
+# --- Логика блэкджека (21 очко) ---
+CARD_RANKS = [
+    ("2", 2),
+    ("3", 3),
+    ("4", 4),
+    ("5", 5),
+    ("6", 6),
+    ("7", 7),
+    ("8", 8),
+    ("9", 9),
+    ("10", 10),
+    ("В", 10),
+    ("Д", 10),
+    ("К", 10),
+    ("Т", 11),
+]
+CARD_SUITS = ["♠", "♥", "♦", "♣"]
+
+
+def _draw_card() -> tuple[str, int]:
+    rank, val = random.choice(CARD_RANKS)
+    suit = random.choice(CARD_SUITS)
+    return f"{rank}{suit}", val
+
+
+def _hand_points(cards: List[tuple[str, int]]) -> int:
+    total = sum(v for _, v in cards)
+    aces = sum(1 for c, _ in cards if c.startswith("Т"))
+    while total > 21 and aces > 0:
+        total -= 10
+        aces -= 1
+    return total
+
+
+def _format_cards(cards: List[tuple[str, int]]) -> str:
+    return " ".join(c for c, _ in cards)
+
+
 dp = Dispatcher()
 
 
@@ -296,6 +337,10 @@ async def cb_works(call: CallbackQuery) -> None:
     uid = call.from_user.id
     u = db.ensure_user(uid, call.from_user.username)
     lvl = int(u["level"])
+    now = time.time()
+    cd_left = max(0.0, user_work_cd_until.get(uid, 0.0) - now)
+    cd_line = f"\n⏳ Общий КД работ: <b>{cd_left:.1f} сек.</b>" if cd_left > 0 else ""
+
     buttons = []
     for w_lvl in range(1, config.MAX_LEVEL + 1):
         meta = WORK_META[w_lvl]
@@ -308,7 +353,7 @@ async def cb_works(call: CallbackQuery) -> None:
         )
     buttons.append([InlineKeyboardButton(text="⬅️ В меню", callback_data="menu:main")])
     await call.message.edit_text(
-        f"🛠 <b>Работы (твой уровень: {lvl})</b>\nВыбери доступную смену:",
+        f"🛠 <b>Работы (твой уровень: {lvl})</b>{cd_line}\nВыбери доступную смену:",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
         parse_mode="HTML",
     )
@@ -324,14 +369,17 @@ async def cb_do_work(call: CallbackQuery) -> None:
         await call.answer(f"Нужен {w_lvl} уровень!", show_alert=True)
         return
 
-    meta = WORK_META[w_lvl]
-    now = time.time()
-    cd_key = (uid, meta["key"])
-    cd_until = user_cooldowns.get(cd_key, 0.0)
-    if now < cd_until:
-        await call.answer(f"КД ещё {cd_until - now:.1f} сек.", show_alert=True)
+    if uid in active_work_users:
+        await call.answer("Ты уже на смене! Дождись окончания.", show_alert=True)
         return
 
+    now = time.time()
+    cd_until = user_work_cd_until.get(uid, 0.0)
+    if now < cd_until:
+        await call.answer(f"Работы на КД! Осталось {cd_until - now:.1f} сек.", show_alert=True)
+        return
+
+    meta = WORK_META[w_lvl]
     st_cost = float(meta["stamina"])
     if meta["kind"] == "resource":
         cur_st = db.get_resource_stamina(uid, meta["key"])
@@ -346,11 +394,17 @@ async def cb_do_work(call: CallbackQuery) -> None:
             return
         db.set_main_stamina(uid, cur_st - st_cost)
 
-    await call.answer(f"⏳ Смена «{meta['title']}» идёт ({meta['duration']} сек)...", show_alert=False)
-    await asyncio.sleep(float(meta["duration"]))
+    active_work_users.add(uid)
+    await call.answer(f"Смена «{meta['title']}» началась ({meta['duration']} сек)...", show_alert=False)
+    await call.message.answer(f"⏳ Смена <b>«{meta['title']}»</b> началась ({meta['duration']} сек.)...", parse_mode="HTML")
+
+    try:
+        await asyncio.sleep(float(meta["duration"]))
+    finally:
+        active_work_users.discard(uid)
 
     eff_cd, payout, note = _apply_tool_modifiers(meta["key"], float(meta["cd"]), int(meta["payout"]), uid)
-    user_cooldowns[cd_key] = time.time() + eff_cd
+    user_work_cd_until[uid] = time.time() + eff_cd
 
     dropped_text = ""
     if meta["kind"] == "resource" and meta.get("drops"):
@@ -363,7 +417,8 @@ async def cb_do_work(call: CallbackQuery) -> None:
     result_text = (
         f"✅ Смена <b>{meta['title']}</b> завершена!\n"
         f"💵 Оплата: <b>+{payout} руб.</b>{note}\n"
-        f"✨ Опыт: <b>+{meta['xp']} XP</b>"
+        f"✨ Опыт: <b>+{meta['xp']} XP</b>\n"
+        f"⏱ КД на работы: <b>{eff_cd:.0f} сек.</b>"
         f"{dropped_text}{lvl_msg}"
     )
     await call.message.answer(result_text, reply_markup=back_menu_kb(), parse_mode="HTML")
@@ -592,8 +647,12 @@ async def cb_market(call: CallbackQuery, state: FSMContext) -> None:
     else:
         for lot in lots:
             name = ITEM_NAMES.get(lot["item_key"], lot["item_key"])
-            lines.append(f"#{lot['lot_id']} {name}: <b>{lot['qty']} шт.</b> по <b>{lot['price_per_unit']} руб./шт.</b>")
-            kb_rows.append([InlineKeyboardButton(text=f"Купить 1 шт. #{lot['lot_id']} ({lot['price_per_unit']}р)", callback_data=f"mkt:buy:{lot['lot_id']}")])
+            own_mark = " (твой лот)" if int(lot["seller_id"]) == uid else ""
+            lines.append(f"#{lot['lot_id']} {name}: <b>{lot['qty']} шт.</b> по <b>{lot['price_per_unit']} руб./шт.</b>{own_mark}")
+            if int(lot["seller_id"]) != uid:
+                kb_rows.append(
+                    [InlineKeyboardButton(text=f"Купить 1 шт. #{lot['lot_id']} ({lot['price_per_unit']}р)", callback_data=f"mkt:buy:{lot['lot_id']}")]
+                )
 
     lines.append("\n<b>Быстрый скуп (дешевле рынка) и выставление своего лота:</b>")
     for k, qty in inv.items():
@@ -688,6 +747,9 @@ async def cb_mkt_buy(call: CallbackQuery, state: FSMContext) -> None:
         if not lot or int(lot["qty"]) <= 0:
             await call.answer("Лот уже выкуплен!", show_alert=True)
             return
+        if int(lot["seller_id"]) == uid:
+            await call.answer("Нельзя покупать свой же лот!", show_alert=True)
+            return
         price = int(lot["price_per_unit"])
         if int(u["balance"]) < price:
             await call.answer("Не хватает рублей!", show_alert=True)
@@ -717,7 +779,7 @@ async def cb_casino(call: CallbackQuery, state: FSMContext) -> None:
     )
     await call.message.edit_text(
         "🎰 <b>Казино Geto City</b>\n"
-        "— <b>21 очко:</b> победа x2 (5% в казну), ничья — возврат ставки.\n"
+        "— <b>21 очко:</b> 2 карты на старте, добор или пас; победа x2 (5% в казну), ничья — возврат ставки.\n"
         "— <b>Кости:</b> побеждают большие очки (10% от выигрыша в казну).",
         reply_markup=kb,
         parse_mode="HTML",
@@ -749,7 +811,56 @@ async def cb_casino_game(call: CallbackQuery) -> None:
     await call.answer()
 
 
-async def _run_casino_round(message_or_call, user_id: int, game: str, bet: int) -> None:
+async def _finish_bj(message: Message, user_id: int, game_state: dict, stand: bool) -> None:
+    bet = int(game_state["bet"])
+    player_cards: List[tuple[str, int]] = game_state["player_cards"]
+    dealer_cards: List[tuple[str, int]] = game_state["dealer_cards"]
+    p_pts = _hand_points(player_cards)
+
+    if p_pts > 21:
+        db.add_casino_treasury(bet)
+        res_text = (
+            f"🃏 <b>21 очко — Перебор!</b>\n"
+            f"Твои карты: {_format_cards(player_cards)} (<b>{p_pts}</b>)\n"
+            f"Карты дилера: {_format_cards(dealer_cards)} (<b>{_hand_points(dealer_cards)}</b>)\n"
+            f"Проигрыш <b>-{bet} руб.</b> ушёл в казну."
+        )
+        await message.edit_text(res_text, reply_markup=back_menu_kb(), parse_mode="HTML")
+        return
+
+    if stand:
+        while _hand_points(dealer_cards) < 17:
+            dealer_cards.append(_draw_card())
+    d_pts = _hand_points(dealer_cards)
+
+    if d_pts > 21 or p_pts > d_pts:
+        gross = int(bet * config.BLACKJACK_WIN_MULT)
+        fee = int(round(gross * config.BLACKJACK_HOUSE_FEE))
+        payout = gross - fee
+        db.add_casino_treasury(fee)
+        with db.get_connection() as conn:
+            conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (payout, user_id))
+            conn.commit()
+        outcome_line = f"Победа! Выплата: <b>+{payout} руб.</b> (5% в казну: {fee} руб.)"
+    elif p_pts == d_pts:
+        with db.get_connection() as conn:
+            conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (bet, user_id))
+            conn.commit()
+        outcome_line = f"Ничья! Ставка <b>{bet} руб.</b> возвращена."
+    else:
+        db.add_casino_treasury(bet)
+        outcome_line = f"Проигрыш <b>-{bet} руб.</b> ушёл в казну."
+
+    res_text = (
+        f"🃏 <b>21 очко — Итог</b>\n"
+        f"Твои карты: {_format_cards(player_cards)} (<b>{p_pts}</b>)\n"
+        f"Карты дилера: {_format_cards(dealer_cards)} (<b>{d_pts}</b>)\n"
+        f"{outcome_line}"
+    )
+    await message.edit_text(res_text, reply_markup=back_menu_kb(), parse_mode="HTML")
+
+
+async def _start_bj_round(message_or_call, user_id: int, bet: int) -> None:
     u = db.ensure_user(user_id)
     bal = int(u["balance"])
     if bet <= 0 or bal < bet:
@@ -764,58 +875,130 @@ async def _run_casino_round(message_or_call, user_id: int, game: str, bet: int) 
         conn.execute("UPDATE users SET balance = balance - ? WHERE user_id = ?", (bet, user_id))
         conn.commit()
 
-    if game == "bj":
-        player_pts = random.randint(15, 22)
-        dealer_pts = random.randint(16, 22)
-        if player_pts > 21 and dealer_pts > 21:
-            outcome = "draw"
-        elif player_pts > 21:
-            outcome = "lose"
-        elif dealer_pts > 21 or player_pts > dealer_pts:
-            outcome = "win"
-        elif player_pts == dealer_pts:
-            outcome = "draw"
-        else:
-            outcome = "lose"
+    player_cards = [_draw_card(), _draw_card()]
+    dealer_cards = [_draw_card(), _draw_card()]
+    p_pts = _hand_points(player_cards)
 
-        if outcome == "win":
-            gross = int(bet * config.BLACKJACK_WIN_MULT)
-            fee = int(round(gross * config.BLACKJACK_HOUSE_FEE))
-            payout = gross - fee
-            db.add_casino_treasury(fee)
-            with db.get_connection() as conn:
-                conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (payout, user_id))
-                conn.commit()
-            res_text = f"🃏 <b>21 очко:</b> Ты <b>{player_pts}</b> vs Дилер <b>{dealer_pts}</b>\nПобеда! Выплата: <b>+{payout} руб.</b> (комиссия казны {fee} руб.)"
-        elif outcome == "draw":
-            with db.get_connection() as conn:
-                conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (bet, user_id))
-                conn.commit()
-            res_text = f"🃏 <b>21 очко:</b> Ничья (<b>{player_pts}</b> vs <b>{dealer_pts}</b>). Ставка <b>{bet} руб.</b> возвращена."
+    state_data = {
+        "bet": bet,
+        "player_cards": player_cards,
+        "dealer_cards": dealer_cards,
+    }
+    active_bj_games[user_id] = state_data
+
+    text = (
+        f"🃏 <b>21 очко</b> | Ставка: <b>{bet} руб.</b>\n"
+        f"Открытая карта дилера: <b>{dealer_cards[0][0]}</b>\n"
+        f"Твои карты: <b>{_format_cards(player_cards)}</b> (<b>{p_pts}</b>)"
+    )
+
+    if p_pts >= 21:
+        active_bj_games.pop(user_id, None)
+        if isinstance(message_or_call, CallbackQuery):
+            await message_or_call.answer()
+            await _finish_bj(message_or_call.message, user_id, state_data, stand=True)
         else:
-            db.add_casino_treasury(bet)
-            res_text = f"🃏 <b>21 очко:</b> Ты <b>{player_pts}</b> vs Дилер <b>{dealer_pts}</b>\nПроигрыш <b>-{bet} руб.</b> ушёл в казну."
+            sent = await message_or_call.answer(text, parse_mode="HTML")
+            await _finish_bj(sent, user_id, state_data, stand=True)
+        return
+
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="➕ Взять карту", callback_data="bj:hit"),
+                InlineKeyboardButton(text="✋ Пас", callback_data="bj:stand"),
+            ]
+        ]
+    )
+    if isinstance(message_or_call, CallbackQuery):
+        await message_or_call.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
+        await message_or_call.answer()
     else:
-        p_dice = random.randint(1, 6) + random.randint(1, 6)
-        d_dice = random.randint(1, 6) + random.randint(1, 6)
-        if p_dice > d_dice:
-            profit = bet
-            fee = int(round(profit * config.DICE_HOUSE_FEE))
-            net_profit = profit - fee
-            total_return = bet + net_profit
-            db.add_casino_treasury(fee)
-            with db.get_connection() as conn:
-                conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (total_return, user_id))
-                conn.commit()
-            res_text = f"🎲 <b>Кости:</b> Ты <b>{p_dice}</b> vs Казино <b>{d_dice}</b>\nПобеда! Чистый выигрыш: <b>+{net_profit} руб.</b> (10% в казну: {fee} руб.)"
-        elif p_dice == d_dice:
-            with db.get_connection() as conn:
-                conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (bet, user_id))
-                conn.commit()
-            res_text = f"🎲 <b>Кости:</b> Ничья (<b>{p_dice}</b> vs <b>{d_dice}</b>). Ставка <b>{bet} руб.</b> возвращена."
+        await message_or_call.answer(text, reply_markup=kb, parse_mode="HTML")
+
+
+@dp.callback_query(F.data == "bj:hit")
+async def cb_bj_hit(call: CallbackQuery) -> None:
+    uid = call.from_user.id
+    game_state = active_bj_games.get(uid)
+    if not game_state:
+        await call.answer("Раунд уже завершён.", show_alert=True)
+        return
+
+    game_state["player_cards"].append(_draw_card())
+    p_pts = _hand_points(game_state["player_cards"])
+
+    if p_pts >= 21:
+        active_bj_games.pop(uid, None)
+        await call.answer()
+        await _finish_bj(call.message, uid, game_state, stand=(p_pts == 21))
+        return
+
+    bet = int(game_state["bet"])
+    dealer_open = game_state["dealer_cards"][0][0]
+    text = (
+        f"🃏 <b>21 очко</b> | Ставка: <b>{bet} руб.</b>\n"
+        f"Открытая карта дилера: <b>{dealer_open}</b>\n"
+        f"Твои карты: <b>{_format_cards(game_state['player_cards'])}</b> (<b>{p_pts}</b>)"
+    )
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="➕ Взять карту", callback_data="bj:hit"),
+                InlineKeyboardButton(text="✋ Пас", callback_data="bj:stand"),
+            ]
+        ]
+    )
+    await call.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
+    await call.answer()
+
+
+@dp.callback_query(F.data == "bj:stand")
+async def cb_bj_stand(call: CallbackQuery) -> None:
+    uid = call.from_user.id
+    game_state = active_bj_games.pop(uid, None)
+    if not game_state:
+        await call.answer("Раунд уже завершён.", show_alert=True)
+        return
+    await call.answer()
+    await _finish_bj(call.message, uid, game_state, stand=True)
+
+
+async def _run_dice_round(message_or_call, user_id: int, bet: int) -> None:
+    u = db.ensure_user(user_id)
+    bal = int(u["balance"])
+    if bet <= 0 or bal < bet:
+        text = "❌ Недостаточно средств для такой ставки."
+        if isinstance(message_or_call, CallbackQuery):
+            await message_or_call.answer(text, show_alert=True)
         else:
-            db.add_casino_treasury(bet)
-            res_text = f"🎲 <b>Кости:</b> Ты <b>{p_dice}</b> vs Казино <b>{d_dice}</b>\nПроигрыш <b>-{bet} руб.</b> ушёл в казну."
+            await message_or_call.answer(text)
+        return
+
+    with db.get_connection() as conn:
+        conn.execute("UPDATE users SET balance = balance - ? WHERE user_id = ?", (bet, user_id))
+        conn.commit()
+
+    p_dice = random.randint(1, 6) + random.randint(1, 6)
+    d_dice = random.randint(1, 6) + random.randint(1, 6)
+    if p_dice > d_dice:
+        profit = bet
+        fee = int(round(profit * config.DICE_HOUSE_FEE))
+        net_profit = profit - fee
+        total_return = bet + net_profit
+        db.add_casino_treasury(fee)
+        with db.get_connection() as conn:
+            conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (total_return, user_id))
+            conn.commit()
+        res_text = f"🎲 <b>Кости:</b> Ты <b>{p_dice}</b> vs Казино <b>{d_dice}</b>\nПобеда! Чистый выигрыш: <b>+{net_profit} руб.</b> (10% в казну: {fee} руб.)"
+    elif p_dice == d_dice:
+        with db.get_connection() as conn:
+            conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (bet, user_id))
+            conn.commit()
+        res_text = f"🎲 <b>Кости:</b> Ничья (<b>{p_dice}</b> vs <b>{d_dice}</b>). Ставка <b>{bet} руб.</b> возвращена."
+    else:
+        db.add_casino_treasury(bet)
+        res_text = f"🎲 <b>Кости:</b> Ты <b>{p_dice}</b> vs Казино <b>{d_dice}</b>\nПроигрыш <b>-{bet} руб.</b> ушёл в казну."
 
     if isinstance(message_or_call, CallbackQuery):
         await message_or_call.message.answer(res_text, reply_markup=back_menu_kb(), parse_mode="HTML")
@@ -844,7 +1027,10 @@ async def cb_casino_bet(call: CallbackQuery, state: FSMContext) -> None:
         "all": bal,
     }
     bet = bet_map.get(mode, 0)
-    await _run_casino_round(call, uid, game, bet)
+    if game == "bj":
+        await _start_bj_round(call, uid, bet)
+    else:
+        await _run_dice_round(call, uid, bet)
 
 
 @dp.message(GameStates.waiting_casino_bet)
@@ -856,7 +1042,10 @@ async def msg_casino_bet(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
     game = data.get("casino_game", "dice")
     await state.clear()
-    await _run_casino_round(message, message.from_user.id, game, bet)
+    if game == "bj":
+        await _start_bj_round(message, message.from_user.id, bet)
+    else:
+        await _run_dice_round(message, message.from_user.id, bet)
 
 
 async def _health_handler(request: web.Request) -> web.Response:
