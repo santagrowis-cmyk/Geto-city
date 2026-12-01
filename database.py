@@ -5,7 +5,14 @@ DB_PATH = "game_bot.db"
 STAMINA_REGEN_SEC = 120  # +1 стамина каждые 2 минуты
 MAX_LEVEL = 10
 
-# Пороги опыта для уровней 1..10 (рассчитаны на ап макс. уровня за ~1 неделю активной игры)
+RARITY_ORDER = {
+    "Обычный": 1,
+    "Редкий": 2,
+    "Эпический": 3,
+    "Легендарный": 4,
+    "Мифический": 5,
+}
+
 LEVEL_XP_THRESHOLDS = {
     1: 0,
     2: 120,
@@ -21,7 +28,6 @@ LEVEL_XP_THRESHOLDS = {
 
 
 def calc_level(xp: int) -> tuple[int, int, int]:
-    """Возвращает (текущий_уровень, xp_в_уровне, нужно_xp_до_следующего)."""
     lvl = 1
     for l_num in range(1, MAX_LEVEL + 1):
         if xp >= LEVEL_XP_THRESHOLDS[l_num]:
@@ -35,8 +41,8 @@ def calc_level(xp: int) -> tuple[int, int, int]:
     return lvl, max(0, xp - cur_base), max(1, next_base - cur_base)
 
 
-def get_conn():
-    conn = sqlite3.connect(DB_PATH)
+def get_conn() -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH, timeout=30.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -70,6 +76,16 @@ def init_db():
                 PRIMARY KEY (user_id, job_name)
             );
 
+            CREATE TABLE IF NOT EXISTS equipped_job_items (
+                user_id INTEGER,
+                job_name TEXT,
+                item_name TEXT,
+                rarity TEXT,
+                cd_reduction REAL DEFAULT 0.0,
+                pay_mult REAL DEFAULT 1.0,
+                PRIMARY KEY (user_id, job_name)
+            );
+
             CREATE TABLE IF NOT EXISTS resources (
                 user_id INTEGER,
                 res_key TEXT,
@@ -83,8 +99,9 @@ def init_db():
                 name TEXT,
                 rarity TEXT,
                 sell_price INTEGER,
-                effect_type TEXT DEFAULT 'none',
-                effect_val INTEGER DEFAULT 0
+                job_name TEXT DEFAULT '',
+                cd_reduction REAL DEFAULT 0.0,
+                pay_mult REAL DEFAULT 1.0
             );
 
             CREATE TABLE IF NOT EXISTS user_businesses (
@@ -103,8 +120,9 @@ def init_db():
                 item_name TEXT,
                 rarity TEXT,
                 price INTEGER,
-                effect_type TEXT DEFAULT 'none',
-                effect_val INTEGER DEFAULT 0
+                job_name TEXT DEFAULT '',
+                cd_reduction REAL DEFAULT 0.0,
+                pay_mult REAL DEFAULT 1.0
             );
 
             CREATE TABLE IF NOT EXISTS dice_rooms (
@@ -125,35 +143,6 @@ def init_db():
             );
             """
         )
-
-        u_cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
-        if "xp" not in u_cols:
-            conn.execute("ALTER TABLE users ADD COLUMN xp INTEGER DEFAULT 0")
-        if "starter_stamina" not in u_cols:
-            conn.execute("ALTER TABLE users ADD COLUMN starter_stamina INTEGER DEFAULT 100")
-        if "max_starter_stamina" not in u_cols:
-            conn.execute("ALTER TABLE users ADD COLUMN max_starter_stamina INTEGER DEFAULT 100")
-        if "work_stamina" not in u_cols:
-            conn.execute("ALTER TABLE users ADD COLUMN work_stamina INTEGER DEFAULT 100")
-        if "max_work_stamina" not in u_cols:
-            conn.execute("ALTER TABLE users ADD COLUMN max_work_stamina INTEGER DEFAULT 100")
-
-        inv_cols = [r["name"] for r in conn.execute("PRAGMA table_info(inventory)").fetchall()]
-        if "effect_type" not in inv_cols:
-            conn.execute("ALTER TABLE inventory ADD COLUMN effect_type TEXT DEFAULT 'none'")
-        if "effect_val" not in inv_cols:
-            conn.execute("ALTER TABLE inventory ADD COLUMN effect_val INTEGER DEFAULT 0")
-
-        m_cols = [r["name"] for r in conn.execute("PRAGMA table_info(market)").fetchall()]
-        if "effect_type" not in m_cols:
-            conn.execute("ALTER TABLE market ADD COLUMN effect_type TEXT DEFAULT 'none'")
-        if "effect_val" not in m_cols:
-            conn.execute("ALTER TABLE market ADD COLUMN effect_val INTEGER DEFAULT 0")
-
-        b_cols = [r["name"] for r in conn.execute("PRAGMA table_info(user_businesses)").fetchall()]
-        if "accrued" not in b_cols:
-            conn.execute("ALTER TABLE user_businesses ADD COLUMN accrued INTEGER DEFAULT 0")
-
         conn.commit()
 
 
@@ -167,13 +156,12 @@ def get_user(user_id: int, default_name: str = "Игрок") -> dict:
                 INSERT INTO users (user_id, nickname, last_stamina_ts, last_bank_ts)
                 VALUES (?, ?, ?, ?)
                 """,
-                (user_id, default_name[:20], now, now),
+                (user_id, (default_name or "Игрок")[:20], now, now),
             )
             conn.commit()
             row = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
 
         user = dict(row)
-
         elapsed = now - (user["last_stamina_ts"] or now)
         regen = int(elapsed // STAMINA_REGEN_SEC) if elapsed > 0 else 0
         new_st = user["starter_stamina"]
@@ -239,7 +227,6 @@ def add_balance(user_id: int, rub: int = 0, usd: int = 0):
 
 
 def add_xp(user_id: int, amount: int) -> tuple[int, bool]:
-    """Начисляет XP и возвращает (новый_уровень, произошёл_ли_ап)."""
     if amount <= 0:
         u = get_user(user_id)
         return u["level"], False
@@ -259,8 +246,7 @@ def get_job_cd_left(user_id: int, job_name: str) -> int:
         ).fetchone()
     if not row:
         return 0
-    left = int((row["next_ts"] or 0) - time.time())
-    return max(0, left)
+    return max(0, int((row["next_ts"] or 0) - time.time()))
 
 
 def set_job_cd(user_id: int, job_name: str, seconds: int):
@@ -274,6 +260,23 @@ def set_job_cd(user_id: int, job_name: str, seconds: int):
             (user_id, job_name, next_ts),
         )
         conn.commit()
+
+
+def get_equipped_job_item(user_id: int, job_name: str) -> dict | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM equipped_job_items WHERE user_id = ? AND job_name = ?",
+            (user_id, job_name),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def get_all_equipped_items(user_id: int) -> list[dict]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM equipped_job_items WHERE user_id = ?", (user_id,)
+        ).fetchall()
+    return [dict(r) for r in rows]
 
 
 def get_resource(user_id: int, res_key: str) -> int:
@@ -340,16 +343,17 @@ def add_item(
     name: str,
     rarity: str,
     sell_price: int,
-    effect_type: str = "none",
-    effect_val: int = 0,
+    job_name: str = "",
+    cd_reduction: float = 0.0,
+    pay_mult: float = 1.0,
 ):
     with get_conn() as conn:
         conn.execute(
             """
-            INSERT INTO inventory (user_id, name, rarity, sell_price, effect_type, effect_val)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO inventory (user_id, name, rarity, sell_price, job_name, cd_reduction, pay_mult)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (user_id, name, rarity, sell_price, effect_type, effect_val),
+            (user_id, name, rarity, sell_price, job_name, cd_reduction, pay_mult),
         )
         conn.commit()
 
@@ -362,8 +366,7 @@ def get_inventory(user_id: int) -> list[dict]:
         return [dict(r) for r in rows]
 
 
-def use_item(user_id: int, item_id: int) -> tuple[bool, str]:
-    u = get_user(user_id)
+def equip_item(user_id: int, item_id: int) -> tuple[bool, str]:
     with get_conn() as conn:
         row = conn.execute(
             "SELECT * FROM inventory WHERE id = ? AND user_id = ?", (item_id, user_id)
@@ -371,31 +374,58 @@ def use_item(user_id: int, item_id: int) -> tuple[bool, str]:
         if not row:
             return False, "Предмет с таким ID не найден."
 
-        eff_type = row["effect_type"]
-        eff_val = int(row["effect_val"] or 0)
-        name = row["name"]
+        j_name = row["job_name"] or ""
+        if not j_name:
+            return False, "Этот предмет нельзя экипировать на работу."
 
-        if eff_type == "starter_stamina":
-            new_st = min(u["max_starter_stamina"], u["starter_stamina"] + eff_val)
-            conn.execute("DELETE FROM inventory WHERE id = ?", (item_id,))
-            conn.execute("UPDATE users SET starter_stamina = ? WHERE user_id = ?", (new_st, user_id))
-            conn.commit()
-            return True, f"Использовано <b>{name}</b>: начальная стамина <b>{new_st}/{u['max_starter_stamina']}</b>."
+        new_rank = RARITY_ORDER.get(row["rarity"], 0)
+        cur_eq = conn.execute(
+            "SELECT * FROM equipped_job_items WHERE user_id = ? AND job_name = ?",
+            (user_id, j_name),
+        ).fetchone()
 
-        if eff_type == "work_stamina":
-            new_wk = min(u["max_work_stamina"], u["work_stamina"] + eff_val)
-            conn.execute("DELETE FROM inventory WHERE id = ?", (item_id,))
-            conn.execute("UPDATE users SET work_stamina = ? WHERE user_id = ?", (new_wk, user_id))
-            conn.commit()
-            return True, f"Использовано <b>{name}</b>: стамина работ <b>{new_wk}/{u['max_work_stamina']}</b>."
+        if cur_eq:
+            cur_rank = RARITY_ORDER.get(cur_eq["rarity"], 0)
+            if cur_rank > new_rank:
+                return (
+                    False,
+                    f"На работе <b>{j_name}</b> уже стоит более редкий предмет: <b>{cur_eq['item_name']}</b> ({cur_eq['rarity']}).",
+                )
+            conn.execute(
+                """
+                INSERT INTO inventory (user_id, name, rarity, sell_price, job_name, cd_reduction, pay_mult)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    user_id,
+                    cur_eq["item_name"],
+                    cur_eq["rarity"],
+                    max(500, int(cur_eq["pay_mult"] * 2500)),
+                    j_name,
+                    cur_eq["cd_reduction"],
+                    cur_eq["pay_mult"],
+                ),
+            )
 
-        if eff_type == "rub_bonus":
-            conn.execute("DELETE FROM inventory WHERE id = ?", (item_id,))
-            conn.execute("UPDATE users SET rub = rub + ? WHERE user_id = ?", (eff_val, user_id))
-            conn.commit()
-            return True, f"Активировано <b>{name}</b>: получено <b>+{eff_val:,} ₽</b>!"
+        conn.execute("DELETE FROM inventory WHERE id = ?", (item_id,))
+        conn.execute(
+            """
+            INSERT INTO equipped_job_items (user_id, job_name, item_name, rarity, cd_reduction, pay_mult)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, job_name) DO UPDATE SET
+                item_name = excluded.item_name,
+                rarity = excluded.rarity,
+                cd_reduction = excluded.cd_reduction,
+                pay_mult = excluded.pay_mult
+            """,
+            (user_id, j_name, row["name"], row["rarity"], row["cd_reduction"], row["pay_mult"]),
+        )
+        conn.commit()
 
-        return False, f"Предмет <b>{name}</b> без активного эффекта — продай его на рынке."
+    cd_pct = int(round((row["cd_reduction"] or 0.0) * 100))
+    mult = float(row["pay_mult"] or 1.0)
+    bonus_txt = f"-{cd_pct}% КД" + (f", x{mult:g} прибыль" if mult > 1.0 else "")
+    return True, f"Экипировано на <b>{j_name}</b>: <b>{row['name']}</b> ({row['rarity']}) — <b>{bonus_txt}</b>!"
 
 
 def sell_item_npc(user_id: int, item_id: int) -> tuple[bool, int, str]:
@@ -423,16 +453,17 @@ def list_item_market(user_id: int, item_id: int, price: int) -> tuple[bool, str]
         conn.execute("DELETE FROM inventory WHERE id = ?", (item_id,))
         conn.execute(
             """
-            INSERT INTO market (seller_id, item_name, rarity, price, effect_type, effect_val)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO market (seller_id, item_name, rarity, price, job_name, cd_reduction, pay_mult)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 user_id,
                 row["name"],
                 row["rarity"],
                 price,
-                row["effect_type"] or "none",
-                row["effect_val"] or 0,
+                row["job_name"] or "",
+                row["cd_reduction"] or 0.0,
+                row["pay_mult"] or 1.0,
             ),
         )
         conn.commit()
@@ -464,16 +495,17 @@ def buy_market_listing(buyer_id: int, listing_id: int) -> tuple[bool, str]:
         conn.execute("UPDATE users SET rub = rub + ? WHERE user_id = ?", (seller_gets, lot["seller_id"]))
         conn.execute(
             """
-            INSERT INTO inventory (user_id, name, rarity, sell_price, effect_type, effect_val)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO inventory (user_id, name, rarity, sell_price, job_name, cd_reduction, pay_mult)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 buyer_id,
                 lot["item_name"],
                 lot["rarity"],
                 max(100, lot["price"] // 2),
-                lot["effect_type"] or "none",
-                lot["effect_val"] or 0,
+                lot["job_name"] or "",
+                lot["cd_reduction"] or 0.0,
+                lot["pay_mult"] or 1.0,
             ),
         )
         conn.execute("DELETE FROM market WHERE id = ?", (listing_id,))
