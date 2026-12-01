@@ -24,6 +24,9 @@ logging.basicConfig(level=logging.INFO)
 dp = Dispatcher()
 
 CRAFT_COST_RUB = 1000
+NICK_COOLDOWN_SECONDS = 15 * 24 * 3600
+DAILY_COOLDOWN_SECONDS = 24 * 3600
+DAILY_STREAK_GRACE_SECONDS = 48 * 3600
 
 CRAFT_TABLE = [
     ("mythic", "⚡ Мифический предмет", 0.01),
@@ -48,7 +51,11 @@ ITEM_TITLES = {
     "cashbag": "💼 Инкасс-сумка",
     "part": "🔧 Запчасть",
     "contract": "📄 Контракт",
+    "mine_drill": "⛏ Бур для шахты",
+    "mine_lamp": "🔦 Шахтёрский фонарь",
 }
+
+MINE_CRAFT_KEYS = ("mine_drill", "mine_lamp")
 
 PERSONAL_BIZ = {
     "coffee": {"title": "☕ Кофейня", "cost": 3000, "hourly": 350},
@@ -100,9 +107,6 @@ LIMITED_BIZ = {
     },
 }
 
-# КД работ (в секундах):
-# Шахта — 3с, Завод — 4с, Ферма — 5с, Строитель — 8с,
-# Дальнобойщик — 10с, Инкассатор — 12с, Автомеханик — 15с, Автосалон (дилер) — 20с.
 JOBS = {
     "mine": {
         "title": "⛏ Шахта",
@@ -238,7 +242,6 @@ DONATE_SHOP = {
     "food_10": {"title": "🍔🍖 Хавчик (10+10)", "usd": 4, "rub": 0, "food": 10},
 }
 
-# Хранит время окончания КД по ключу: (user_id, job_key) -> timestamp
 job_cd_until: dict[tuple[int, str], float] = {}
 busy: set[int] = set()
 
@@ -248,6 +251,7 @@ class BotStates(StatesGroup):
     waiting_lbiz_price = State()
     waiting_mkt_price = State()
     waiting_mkt_qty = State()
+    waiting_new_nick = State()
 
 
 def menu_reply_kb() -> ReplyKeyboardMarkup:
@@ -292,6 +296,18 @@ def back_kb(target: str = "go:home") -> InlineKeyboardMarkup:
     )
 
 
+def profile_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🎁 Бонус дня", callback_data="pr:daily"),
+                InlineKeyboardButton(text="✏️ Изменить ник", callback_data="pr:nick"),
+            ],
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data="go:home")],
+        ]
+    )
+
+
 def job_action_kb(job_key: str) -> InlineKeyboardMarkup:
     action_label = JOBS[job_key]["action"]
     return InlineKeyboardMarkup(
@@ -312,6 +328,25 @@ def home_text() -> str:
         "┗━━━━━━━━━━━━━━━━━━━━┛\n"
         "Главное меню — выбери раздел:"
     )
+
+
+def display_nick(u) -> str:
+    if u["custom_nick"]:
+        return str(u["custom_nick"])
+    if u["username"]:
+        return f"@{u['username']}"
+    return f"Игрок #{u['user_id']}"
+
+
+def _days_word(n: int) -> str:
+    if 11 <= (n % 100) <= 14:
+        return "дней"
+    rem = n % 10
+    if rem == 1:
+        return "день"
+    if 2 <= rem <= 4:
+        return "дня"
+    return "дней"
 
 
 def credit_limited_biz(biz_key: str, amount: int) -> None:
@@ -353,17 +388,93 @@ def add_xp_rub(uid: int, rub: int, xp_gain: int) -> str:
     return "".join(f"\n🎉 <b>Новый уровень: {l}!</b>" for l in leveled)
 
 
+def claim_daily_bonus(uid: int) -> tuple[bool, str]:
+    now = time.time()
+    u = db.ensure_user(uid)
+    last_daily = float(u["last_daily_at"] or 0.0)
+    elapsed = now - last_daily
+    if last_daily > 0 and elapsed < DAILY_COOLDOWN_SECONDS:
+        rem = DAILY_COOLDOWN_SECONDS - elapsed
+        hrs = int(rem // 3600)
+        mins = int((rem % 3600) // 60)
+        return False, f"Бонус дня уже получен! До следующего: {hrs}ч {mins}м."
+
+    if last_daily > 0 and elapsed <= DAILY_STREAK_GRACE_SECONDS:
+        streak = int(u["daily_streak"] or 0) + 1
+    else:
+        streak = 1
+
+    reward_rub = 500 + min(streak, 30) * 100
+    reward_xp = 50 + min(streak, 20) * 15
+    with db.get_connection() as conn:
+        conn.execute(
+            """
+            UPDATE users
+            SET balance = balance + ?, xp = xp + ?, daily_streak = ?, last_daily_at = ?
+            WHERE user_id = ?
+            """,
+            (reward_rub, reward_xp, streak, now, uid),
+        )
+        conn.commit()
+    return True, f"🎁 Получено +{reward_rub} руб. и +{reward_xp} XP! Серия: {streak} {_days_word(streak)}."
+
+
 def profile_text(uid: int, uname: str | None) -> str:
     u = db.ensure_user(uid, uname)
     inv = db.get_inventory(uid)
-    inv_txt = ", ".join(f"{ITEM_TITLES.get(k, k)} x{q}" for k, q in inv.items()) or "пусто"
+    now = time.time()
+    streak = int(u["daily_streak"] or 0)
+    streak_txt = f"{streak} {_days_word(streak)} серии"
+
+    all_items_lines = []
+    mine_craft_lines = []
+    for k, q in inv.items():
+        nm = ITEM_TITLES.get(k, k)
+        all_items_lines.append(f"  • {nm}: <b>{q} шт.</b>")
+        if k in MINE_CRAFT_KEYS:
+            mine_craft_lines.append(f"  • {nm}: <b>{q} шт.</b>")
+
+    mine_tool = db.get_tool_tier(uid, "mine")
+    if mine_tool:
+        mine_craft_lines.append(f"  • Инструмент шахты: <b>{mine_tool}</b>")
+
+    items_block = "\n".join(all_items_lines) if all_items_lines else "  • пусто"
+    mine_block = "\n".join(mine_craft_lines) if mine_craft_lines else "  • нет предметов/крафта для шахты"
+
+    biz_lines = []
+    with db.get_connection() as conn:
+        pbiz_rows = conn.execute("SELECT * FROM user_businesses WHERE user_id = ?", (uid,)).fetchall()
+        ubiz_rows = conn.execute("SELECT * FROM unique_businesses WHERE owner_id = ?", (uid,)).fetchall()
+
+    for r in pbiz_rows:
+        bkey = r["biz_key"]
+        meta = PERSONAL_BIZ.get(bkey, {"title": bkey, "hourly": 0})
+        lvl = int(r["level"])
+        hr = int(round(int(meta["hourly"]) * (1.0 + lvl * 0.55)))
+        el = min(12 * 3600.0, max(0.0, now - float(r["last_collect_at"])))
+        cur_bal = int(r["accrued"]) + int((el / 3600.0) * hr)
+        biz_lines.append(f"  • {meta['title']} (Ур. {lvl}/5) — баланс бизнеса: <b>{cur_bal} руб.</b>")
+
+    for r in ubiz_rows:
+        bkey = r["biz_key"]
+        meta = LIMITED_BIZ.get(bkey, {"title": bkey})
+        lvl = int(r["level"])
+        cur_bal = int(r["accrued"])
+        biz_lines.append(f"  • {meta['title']} [Лимит, Ур. {lvl}/5] — баланс бизнеса: <b>{cur_bal} руб.</b>")
+
+    biz_block = "\n".join(biz_lines) if biz_lines else "  • нет бизнесов"
+
     return (
-        f"👤 <b>Профиль</b>\n"
+        f"👤 <b>Профиль — {display_nick(u)}</b>\n"
+        "──────────────────────\n"
         f"Ур.: <b>{u['level']}</b> | Опыт: <b>{u['xp']}</b>\n"
         f"Рубли: <b>{u['balance']} руб.</b> | Доллары: <b>{u['dollars']} $</b>\n"
         f"Банк: <b>{u['bank']} руб.</b>\n"
         f"Стамина: <b>{int(u['main_stamina'])}/100</b> | Хавчик: <b>{u['small_food']}🍔 / {u['big_food']}🍖</b>\n"
-        f"Инвентарь: <b>{inv_txt}</b>"
+        f"Бонус дня: <b>{streak_txt}</b>\n\n"
+        f"<b>📦 Инвентарь и ресурсы:</b>\n{items_block}\n\n"
+        f"<b>⛏ Для шахты (крафт/инструменты):</b>\n{mine_block}\n\n"
+        f"<b>🏢 Бизнесы и их баланс:</b>\n{biz_block}"
     )
 
 
@@ -396,8 +507,9 @@ def guide_text() -> str:
         "──────────────────────\n"
         f"<b>Крафт ({CRAFT_COST_RUB} руб.):</b>\n{chances}\n\n"
         f"<b>Лимитированные бизнесы (1 на сервер):</b>\n{lim_lines}\n\n"
-        "<b>Донат ($):</b>\n"
-        "• Валюта — доллары ($); оплату через Telegram Stars добавим следующим шагом."
+        "<b>Профиль и бонусы:</b>\n"
+        "• Смена ника доступна раз в 15 дней.\n"
+        "• Бонус дня выдаётся раз в 24 часа и копит серию."
     )
 
 
@@ -591,9 +703,80 @@ async def cb_home(call: CallbackQuery, state: FSMContext) -> None:
 
 
 @dp.callback_query(F.data == "go:profile")
-async def cb_profile(call: CallbackQuery) -> None:
-    await call.message.edit_text(profile_text(call.from_user.id, call.from_user.username), reply_markup=back_kb(), parse_mode="HTML")
+async def cb_profile(call: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    await call.message.edit_text(
+        profile_text(call.from_user.id, call.from_user.username),
+        reply_markup=profile_kb(),
+        parse_mode="HTML",
+    )
     await call.answer()
+
+
+@dp.callback_query(F.data == "pr:daily")
+async def cb_profile_daily(call: CallbackQuery) -> None:
+    uid = call.from_user.id
+    ok, text_res = claim_daily_bonus(uid)
+    await call.answer(text_res, show_alert=True)
+    if ok:
+        await call.message.edit_text(
+            profile_text(uid, call.from_user.username),
+            reply_markup=profile_kb(),
+            parse_mode="HTML",
+        )
+
+
+@dp.callback_query(F.data == "pr:nick")
+async def cb_profile_nick(call: CallbackQuery, state: FSMContext) -> None:
+    uid = call.from_user.id
+    u = db.ensure_user(uid, call.from_user.username)
+    now = time.time()
+    last_change = float(u["last_nick_change_at"] or 0.0)
+    elapsed = now - last_change
+    if last_change > 0 and elapsed < NICK_COOLDOWN_SECONDS:
+        rem = NICK_COOLDOWN_SECONDS - elapsed
+        days = int(rem // 86400)
+        hrs = int((rem % 86400) // 3600)
+        await call.answer(f"Менять ник можно раз в 15 дней. Осталось: {days}д {hrs}ч.", show_alert=True)
+        return
+
+    await state.set_state(BotStates.waiting_new_nick)
+    await call.message.edit_text(
+        "✏️ <b>Изменение ника</b>\nНик можно менять раз в 15 дней.\nВведи новый ник (от 2 до 24 символов):",
+        reply_markup=back_kb("go:profile"),
+        parse_mode="HTML",
+    )
+    await call.answer()
+
+
+@dp.message(BotStates.waiting_new_nick)
+async def msg_new_nick(msg: Message, state: FSMContext) -> None:
+    uid = msg.from_user.id
+    u = db.ensure_user(uid, msg.from_user.username)
+    now = time.time()
+    last_change = float(u["last_nick_change_at"] or 0.0)
+    if last_change > 0 and (now - last_change) < NICK_COOLDOWN_SECONDS:
+        await state.clear()
+        await msg.answer("⏳ Ник можно менять только раз в 15 дней.", reply_markup=profile_kb())
+        return
+
+    raw = (msg.text or "").strip()
+    if len(raw) < 2 or len(raw) > 24 or "\n" in raw:
+        await msg.answer("Ник должен быть от 2 до 24 символов без переносов строки. Попробуй ещё раз:")
+        return
+
+    with db.get_connection() as conn:
+        conn.execute(
+            "UPDATE users SET custom_nick = ?, last_nick_change_at = ? WHERE user_id = ?",
+            (raw, now, uid),
+        )
+        conn.commit()
+    await state.clear()
+    await msg.answer(
+        f"✅ Ник изменён на <b>{raw}</b> (следующая смена через 15 дней).",
+        reply_markup=profile_kb(),
+        parse_mode="HTML",
+    )
 
 
 @dp.callback_query(F.data == "go:craft")
@@ -622,8 +805,9 @@ async def cb_biz(call: CallbackQuery, state: FSMContext) -> None:
     await call.answer()
 
 
-@dp.callback_query(F.data == "go:jobs")
-async def cb_jobs(call: CallbackQuery) -> None:
+@dp.callback_query(F.data.in_({"go:jobs", "jb:list"}))
+async def cb_jobs(call: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
     await show_jobs(call.message, call.from_user.id, edit=True)
     await call.answer()
 
@@ -1063,7 +1247,7 @@ async def on_text(msg: Message, state: FSMContext) -> None:
     low = (msg.text or "").strip().lower()
     uid, uname = msg.from_user.id, msg.from_user.username
     if "профиль" in low:
-        await msg.answer(profile_text(uid, uname), reply_markup=back_kb(), parse_mode="HTML")
+        await msg.answer(profile_text(uid, uname), reply_markup=profile_kb(), parse_mode="HTML")
     elif "крафт" in low:
         await msg.answer(do_craft(uid), reply_markup=back_kb(), parse_mode="HTML")
     elif "гайд" in low:
