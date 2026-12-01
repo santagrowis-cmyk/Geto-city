@@ -29,103 +29,126 @@ BOT_TOKEN = "9178367096:AAGj8gg1FK6V8ImDEg-I8rNv_im89PyteQo"
 ADMIN_ID = 8850597544
 
 # ================== ИГРОВЫЕ ДАННЫЕ ==================
+# req_level: 1..10, cd: кулдаун в секундах, xp: опыт за смену
 JOBS = {
     "Начальные": {
-        "⛏ Шахта": {
-            "pool": "starter",
-            "min": 180,
-            "max": 350,
-            "stamina": 6,
-            "chance": 95,
-            "ore_chance": 85,
-            "ore_min": 2,
-            "ore_max": 5,
-            "desc": "Начальная работа: тратит начальную стамину и добывает руду для крафта.",
-        },
         "🧹 Уборщик": {
             "pool": "starter",
-            "min": 150,
-            "max": 300,
+            "req_level": 1,
+            "cd": 15,
+            "xp": 35,
+            "min": 180,
+            "max": 320,
             "stamina": 5,
             "chance": 95,
-            "ore_chance": 60,
+            "ore_chance": 70,
             "ore_min": 1,
             "ore_max": 3,
-            "desc": "Начальная работа: тратит начальную стамину, даёт руду и оплату.",
+            "desc": "Старт для новичков (1 ур.). КД 15 сек, даёт руду и XP.",
+        },
+        "⛏ Шахта": {
+            "pool": "starter",
+            "req_level": 2,
+            "cd": 20,
+            "xp": 55,
+            "min": 260,
+            "max": 480,
+            "stamina": 7,
+            "chance": 92,
+            "ore_chance": 90,
+            "ore_min": 2,
+            "ore_max": 5,
+            "desc": "Добыча руды и оплата (2 ур.). КД 20 сек.",
         },
         "📦 Курьер": {
             "pool": "starter",
-            "min": 350,
-            "max": 600,
-            "stamina": 10,
+            "req_level": 3,
+            "cd": 25,
+            "xp": 75,
+            "min": 420,
+            "max": 750,
+            "stamina": 9,
             "chance": 90,
             "ore_chance": 65,
             "ore_min": 2,
             "ore_max": 4,
-            "desc": "Начальная работа: тратит начальную стамину, шанс найти руду выше.",
+            "desc": "Развозка по городу (3 ур.). КД 25 сек.",
         },
     },
     "Средние": {
         "🔧 Автомеханик": {
             "pool": "work",
-            "min": 900,
-            "max": 1600,
-            "stamina": 15,
-            "chance": 85,
+            "req_level": 4,
+            "cd": 35,
+            "xp": 110,
+            "min": 950,
+            "max": 1700,
+            "stamina": 12,
+            "chance": 86,
             "ore_chance": 0,
             "ore_min": 0,
             "ore_max": 0,
-            "desc": "Работа за основную стамину остальных работ.",
+            "desc": "Ремонт авто (4 ур.). КД 35 сек.",
         },
         "💻 Фрилансер": {
             "pool": "work",
-            "min": 1400,
-            "max": 2400,
-            "stamina": 20,
+            "req_level": 6,
+            "cd": 45,
+            "xp": 155,
+            "min": 1600,
+            "max": 2800,
+            "stamina": 16,
             "chance": 80,
             "ore_chance": 0,
             "ore_min": 0,
             "ore_max": 0,
-            "desc": "Удалёнка за основную стамину остальных работ.",
+            "desc": "Заказы на удалёнке (6 ур.). КД 45 сек.",
         },
     },
     "Профи": {
         "📈 Трейдер": {
             "pool": "work",
-            "min": 2800,
-            "max": 5500,
-            "stamina": 30,
-            "chance": 70,
+            "req_level": 8,
+            "cd": 60,
+            "xp": 210,
+            "min": 3200,
+            "max": 6000,
+            "stamina": 22,
+            "chance": 72,
             "ore_chance": 0,
             "ore_min": 0,
             "ore_max": 0,
-            "desc": "Высокий куш за основную стамину остальных работ.",
+            "desc": "Рынок и сделки (8 ур.). КД 60 сек.",
         },
         "🕵️ Хакер": {
             "pool": "work",
-            "min": 5000,
-            "max": 9500,
-            "stamina": 40,
-            "chance": 60,
+            "req_level": 10,
+            "cd": 90,
+            "xp": 290,
+            "min": 6000,
+            "max": 11500,
+            "stamina": 30,
+            "chance": 62,
             "ore_chance": 0,
             "ore_min": 0,
             "ore_max": 0,
-            "desc": "Максимальный доход за основную стамину остальных работ.",
+            "desc": "Топовая работа для 10 уровня. КД 90 сек.",
         },
     },
 }
 
+# Лимитированные бизнесы (включая связанный с работами — ⛏ Лимитированный карьер)
 BUSINESSES = {
     "☕ Кофейня": {"key": "coffee", "price": 15000, "hourly": 900, "currency": "rub", "limit": None},
     "🚗 Автомойка": {"key": "carwash", "price": 50000, "hourly": 3200, "currency": "rub", "limit": None},
     "🏨 Отель": {"key": "hotel", "price": 180000, "hourly": 12000, "currency": "rub", "limit": None},
+    "⛏ Лимитированный карьер": {"key": "lim_work", "price": 85, "hourly": 16000, "currency": "usd", "limit": 1},
     "🎰 Лимитированное казино": {"key": "lim_casino", "price": 100, "hourly": 25000, "currency": "usd", "limit": 1},
     "🏦 Лимитированный банк": {"key": "lim_bank", "price": 120, "hourly": 20000, "currency": "usd", "limit": 1},
     "🛒 Лимитированный маркет": {"key": "lim_market", "price": 90, "hourly": 18000, "currency": "usd", "limit": 1},
 }
 
 CRAFT_ORE_COST = 10
-# (название, редкость, цена_скупщику, эффект, значение_эффекта, вес_шанса)
 CRAFT_ITEMS_TABLE = [
     ("Батарейка шахтёра (+25 нач. стамины)", "⚪ Обычный", 1500, "starter_stamina", 25, 45),
     ("Энергетик рабочего (+25 стамины работ)", "⚪ Обычный", 1800, "work_stamina", 25, 30),
@@ -167,43 +190,34 @@ class BotStates(StatesGroup):
 router = Router()
 
 
-def kb(rows: list[list[str]]) -> ReplyKeyboardMarkup:
-    return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(text=t) for t in row] for row in rows],
-        resize_keyboard=True,
-    )
-
-
-def main_menu_kb(user_id: int) -> ReplyKeyboardMarkup:
+def persistent_menu_kb(user_id: int) -> ReplyKeyboardMarkup:
+    """Постоянная текстовая клавиатура — не меняется при переходе по меню."""
     rows = [
         ["👤 Профиль", "🛒 Рынок", "💼 Работы"],
         ["🎰 Казино", "💵 Магазин $", "📖 Гайды"],
     ]
     if user_id == ADMIN_ID:
         rows.append(["🛠 Админка"])
-    return kb(rows)
+    return ReplyKeyboardMarkup(
+        keyboard=[[KeyboardButton(text=t) for t in row] for row in rows],
+        resize_keyboard=True,
+    )
 
 
-def bj_inline_kb() -> InlineKeyboardMarkup:
+def ikb(rows: list[list[tuple[str, str]]]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [
-                InlineKeyboardButton(text="➕ Взять карту (1)", callback_data="bj_hit"),
-                InlineKeyboardButton(text="✋ Хватит (2)", callback_data="bj_stand"),
-            ]
+            [InlineKeyboardButton(text=label, callback_data=data) for label, data in row]
+            for row in rows
         ]
     )
 
 
-def dice_room_inline_kb(room_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="🎲 Бросить кости", callback_data=f"dice_roll:{room_id}"),
-                InlineKeyboardButton(text="🔄 Обновить", callback_data=f"dice_view:{room_id}"),
-            ]
-        ]
-    )
+def find_job(name: str):
+    for cat, jobs in JOBS.items():
+        if name in jobs:
+            return cat, jobs[name]
+    return None, None
 
 
 def draw_card() -> tuple[str, int]:
@@ -233,60 +247,91 @@ def fmt_cards(cards: list[tuple[str, int]]) -> str:
 
 # ================== СТАРТ И ГЛАВНОЕ МЕНЮ ==================
 @router.message(CommandStart())
-@router.message(F.text == "🏠 Главное меню")
 async def cmd_start(message: Message, state: FSMContext):
     await state.clear()
     u = db.get_user(message.from_user.id, message.from_user.first_name or "Игрок")
     ore = db.get_resource(message.from_user.id, "ore")
+    xp_line = (
+        f"⭐ Уровень: <b>{u['level']}/{db.MAX_LEVEL}</b> (МАКС)"
+        if u["level"] >= db.MAX_LEVEL
+        else f"⭐ Уровень: <b>{u['level']}/{db.MAX_LEVEL}</b> (опыт: {u['xp_in_level']}/{u['xp_need']} XP)"
+    )
     text = (
-        f"👋 Привет, <b>{u['nickname']}</b>!\n\n"
+        f"👋 Привет, <b>{u['nickname']}</b>!\n"
+        f"{xp_line}\n\n"
         f"💰 Баланс: <b>{u['rub']:,} ₽</b> | <b>{u['usd']:,} $</b>\n"
-        f"⚡ Начальная стамина: <b>{u['starter_stamina']}/{u['max_starter_stamina']}</b>\n"
+        f"⚡ Нач. стамина: <b>{u['starter_stamina']}/{u['max_starter_stamina']}</b>\n"
         f"🔋 Стамина работ: <b>{u['work_stamina']}/{u['max_work_stamina']}</b>\n"
         f"🪨 Руда: <b>{ore}</b>"
     )
-    await message.answer(text, reply_markup=main_menu_kb(message.from_user.id))
+    await message.answer(
+        text,
+        reply_markup=ikb(
+            [
+                [("👤 Профиль", "nav_profile"), ("💼 Работы", "nav_works")],
+                [("🎰 Казино", "nav_casino"), ("🛒 Рынок", "nav_market")],
+                [("💵 Магазин $", "nav_shop"), ("📖 Гайды", "nav_guides")],
+            ]
+        ),
+    )
+    await message.answer("Меню готово:", reply_markup=persistent_menu_kb(message.from_user.id))
 
 
 # ================== ПРОФИЛЬ -> БАНК / БИЗНЕСЫ / ИНВЕНТАРЬ ==================
-@router.message(F.text == "👤 Профиль")
-async def profile_menu(message: Message, state: FSMContext):
-    await state.clear()
-    u = db.get_user(message.from_user.id, message.from_user.first_name or "Игрок")
-    bank_bal = db.calc_bank_interest(message.from_user.id)
-    ore = db.get_resource(message.from_user.id, "ore")
-    inv = db.get_inventory(message.from_user.id)
-    bizes = db.get_user_businesses(message.from_user.id)
+def build_profile_view(user_id: int, first_name: str = "Игрок") -> tuple[str, InlineKeyboardMarkup]:
+    u = db.get_user(user_id, first_name)
+    bank_bal = db.calc_bank_interest(user_id)
+    ore = db.get_resource(user_id, "ore")
+    inv = db.get_inventory(user_id)
+    bizes = db.get_user_businesses(user_id)
     biz_cash = sum(b["accrued"] for b in bizes)
-
+    lvl_line = (
+        f"⭐ Уровень: <b>{u['level']}/{db.MAX_LEVEL}</b> (максимум)"
+        if u["level"] >= db.MAX_LEVEL
+        else f"⭐ Уровень: <b>{u['level']}/{db.MAX_LEVEL}</b> ({u['xp_in_level']}/{u['xp_need']} XP)"
+    )
     text = (
         f"👤 <b>Профиль: {u['nickname']}</b>\n"
+        f"{lvl_line}\n"
         f"🆔 ID: <code>{u['user_id']}</code>\n\n"
         f"💰 Рубли: <b>{u['rub']:,} ₽</b>\n"
         f"💵 Доллары: <b>{u['usd']:,} $</b>\n"
         f"🏦 Банк: <b>{bank_bal:,} ₽</b>\n"
         f"🪨 Руда: <b>{ore}</b>\n"
-        f"⚡ Начальная стамина: <b>{u['starter_stamina']}/{u['max_starter_stamina']}</b>\n"
+        f"⚡ Нач. стамина: <b>{u['starter_stamina']}/{u['max_starter_stamina']}</b>\n"
         f"🔋 Стамина работ: <b>{u['work_stamina']}/{u['max_work_stamina']}</b>\n"
         f"🔥 Серия бонусов: <b>{u['daily_streak']} дн.</b>\n\n"
         f"🎒 Предметов: <b>{len(inv)}</b>\n"
         f"🏢 Бизнесов: <b>{len(bizes)}</b> (в кассе: <b>{biz_cash:,} ₽</b>)"
     )
-    await message.answer(
-        text,
-        reply_markup=kb(
-            [
-                ["🏦 Банк", "🏢 Бизнесы", "🎒 Инвентарь"],
-                ["🎁 Бонус дня", "✏️ Сменить ник"],
-                ["🏠 Главное меню"],
-            ]
-        ),
+    markup = ikb(
+        [
+            [("🏦 Банк", "nav_bank"), ("🏢 Бизнесы", "nav_biz")],
+            [("🎒 Инвентарь", "nav_inv"), ("🎁 Бонус дня", "act_daily")],
+            [("✏️ Сменить ник", "act_nick")],
+        ]
     )
+    return text, markup
 
 
-@router.message(F.text == "🎒 Инвентарь")
-async def show_inventory(message: Message):
-    inv = db.get_inventory(message.from_user.id)
+@router.message(F.text == "👤 Профиль")
+async def profile_msg(message: Message, state: FSMContext):
+    await state.clear()
+    txt, markup = build_profile_view(message.from_user.id, message.from_user.first_name or "Игрок")
+    await message.answer(txt, reply_markup=markup)
+
+
+@router.callback_query(F.data == "nav_profile")
+async def profile_cb(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    txt, markup = build_profile_view(callback.from_user.id, callback.from_user.first_name or "Игрок")
+    await callback.message.answer(txt, reply_markup=markup)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "nav_inv")
+async def inv_cb(callback: CallbackQuery):
+    inv = db.get_inventory(callback.from_user.id)
     if not inv:
         txt = "🎒 Инвентарь пуст."
     else:
@@ -294,23 +339,22 @@ async def show_inventory(message: Message):
             f"• ID <code>{i['id']}</code> | <b>{i['name']}</b> ({i['rarity']}) — продажа {i['sell_price']:,} ₽"
             for i in inv[:20]
         )
-    await message.answer(
+    await callback.message.answer(
         txt,
-        reply_markup=kb([["✨ Использовать предмет", "🛒 Рынок"], ["👤 Профиль", "🏠 Главное меню"]]),
+        reply_markup=ikb([[("✨ Использовать предмет", "act_use_item"), ("🛒 Рынок", "nav_market")], [("👤 Профиль", "nav_profile")]]),
     )
+    await callback.answer()
 
 
-@router.message(F.text == "✨ Использовать предмет")
-async def use_item_start(message: Message, state: FSMContext):
-    inv = db.get_inventory(message.from_user.id)
+@router.callback_query(F.data == "act_use_item")
+async def use_item_cb(callback: CallbackQuery, state: FSMContext):
+    inv = db.get_inventory(callback.from_user.id)
     if not inv:
-        await message.answer("Инвентарь пуст.", reply_markup=kb([["👤 Профиль", "🏠 Главное меню"]]))
+        await callback.answer("Инвентарь пуст", show_alert=True)
         return
-    txt = "\n".join(
-        f"• ID <code>{i['id']}</code>: <b>{i['name']}</b>" for i in inv[:20]
-    )
     await state.set_state(BotStates.waiting_item_use_id)
-    await message.answer(f"Введи <b>ID предмета</b> для использования:\n\n{txt}", reply_markup=kb([["👤 Профиль", "🏠 Главное меню"]]))
+    await callback.message.answer("Введи <b>ID предмета</b> из инвентаря для использования:")
+    await callback.answer()
 
 
 @router.message(BotStates.waiting_item_use_id)
@@ -320,45 +364,44 @@ async def use_item_finish(message: Message, state: FSMContext):
         return
     ok, msg = db.use_item(message.from_user.id, int(message.text.strip()))
     await state.clear()
-    await message.answer(("✅ " if ok else "❌ ") + msg, reply_markup=kb([["🎒 Инвентарь", "👤 Профиль"], ["🏠 Главное меню"]]))
+    await message.answer(
+        ("✅ " if ok else "❌ ") + msg,
+        reply_markup=ikb([[("🎒 Инвентарь", "nav_inv"), ("👤 Профиль", "nav_profile")]]),
+    )
 
 
-@router.message(F.text == "🎁 Бонус дня")
-async def daily_bonus(message: Message):
-    u = db.get_user(message.from_user.id)
+@router.callback_query(F.data == "act_daily")
+async def daily_cb(callback: CallbackQuery):
+    u = db.get_user(callback.from_user.id)
     now = time.time()
     diff = now - (u["last_daily_ts"] or 0)
     if u["last_daily_ts"] and diff < 86400:
         left_h = int((86400 - diff) // 3600)
         left_m = int(((86400 - diff) % 3600) // 60)
-        await message.answer(
-            f"⏳ Бонус уже забран. Следующий через <b>{left_h} ч {left_m} мин</b>.",
-            reply_markup=kb([["👤 Профиль", "🏠 Главное меню"]]),
-        )
+        await callback.answer(f"Бонус будет через {left_h} ч {left_m} мин", show_alert=True)
         return
 
     streak = (u["daily_streak"] + 1) if (u["last_daily_ts"] and diff <= 172800) else 1
     reward = 1000 + streak * 500
-    db.update_user(message.from_user.id, rub=u["rub"] + reward, daily_streak=streak, last_daily_ts=now)
-    await message.answer(
+    db.update_user(callback.from_user.id, rub=u["rub"] + reward, daily_streak=streak, last_daily_ts=now)
+    await callback.message.answer(
         f"🎁 <b>Ежедневный бонус!</b>\nСерия: <b>{streak} дн.</b>\nНачислено: <b>+{reward:,} ₽</b>!",
-        reply_markup=kb([["👤 Профиль", "🏠 Главное меню"]]),
+        reply_markup=ikb([[("👤 Профиль", "nav_profile")]]),
     )
+    await callback.answer()
 
 
-@router.message(F.text == "✏️ Сменить ник")
-async def nick_start(message: Message, state: FSMContext):
-    u = db.get_user(message.from_user.id)
+@router.callback_query(F.data == "act_nick")
+async def nick_cb(callback: CallbackQuery, state: FSMContext):
+    u = db.get_user(callback.from_user.id)
     diff = time.time() - (u["last_nick_ts"] or 0)
     if u["last_nick_ts"] > 0 and diff < 15 * 86400:
         days_left = int((15 * 86400 - diff) // 86400) + 1
-        await message.answer(
-            f"⏳ Ник можно менять раз в 15 дней. Осталось: <b>{days_left} дн.</b>",
-            reply_markup=kb([["👤 Профиль", "🏠 Главное меню"]]),
-        )
+        await callback.answer(f"Смена ника доступна раз в 15 дней (осталось {days_left} дн.)", show_alert=True)
         return
     await state.set_state(BotStates.waiting_nick)
-    await message.answer("Введи новый ник (до 20 символов):", reply_markup=kb([["👤 Профиль", "🏠 Главное меню"]]))
+    await callback.message.answer("Введи новый ник (до 20 символов):")
+    await callback.answer()
 
 
 @router.message(BotStates.waiting_nick)
@@ -369,51 +412,68 @@ async def nick_finish(message: Message, state: FSMContext):
         return
     db.update_user(message.from_user.id, nickname=nick, last_nick_ts=time.time())
     await state.clear()
-    await message.answer(f"✅ Ник изменён на <b>{nick}</b>!", reply_markup=kb([["👤 Профиль", "🏠 Главное меню"]]))
+    await message.answer(f"✅ Ник изменён на <b>{nick}</b>!", reply_markup=ikb([[("👤 Профиль", "nav_profile")]]))
 
 
-# ================== БИЗНЕСЫ (ВХОД ЧЕРЕЗ ПРОФИЛЬ) ==================
-@router.message(F.text == "🏢 Бизнесы")
-async def biz_menu(message: Message):
-    bizes = db.get_user_businesses(message.from_user.id)
+# ================== БИЗНЕСЫ (ЧЕРЕЗ ПРОФИЛЬ) ==================
+def build_biz_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    bizes = db.get_user_businesses(user_id)
     total_accrued = sum(b["accrued"] for b in bizes)
     lines = []
+    buttons: list[list[tuple[str, str]]] = [[("💰 Снять кассу", "biz_collect")]]
     for title, b in BUSINESSES.items():
         cur = "₽" if b["currency"] == "rub" else "$"
-        lim = f" [лимит {db.count_business_owners(b['key'])}/{b['limit']}]" if b["limit"] else ""
+        lim = f" [{db.count_business_owners(b['key'])}/{b['limit']}]" if b["limit"] else ""
         lines.append(f"• <b>{title}</b>{lim} — {b['price']:,} {cur} | +{b['hourly']:,} ₽/ч")
+        buttons.append([(f"{title} ({b['price']:,} {cur})", f"biz_buy:{b['key']}")])
+    buttons.append([("👤 Профиль", "nav_profile")])
 
     text = (
         f"🏢 <b>Бизнесы</b>\n"
-        f"Твоих бизнесов: <b>{len(bizes)}</b> | В кассе: <b>{total_accrued:,} ₽</b>\n\n"
+        f"Твоих бизнесов: <b>{len(bizes)}</b> | В кассе: <b>{total_accrued:,} ₽</b>\n"
+        f"<i>⛏ Лимитированный карьер получает доход с активности на работах.</i>\n\n"
         + "\n".join(lines)
     )
-    rows = [["💰 Снять кассу"]] + [[t] for t in BUSINESSES.keys()] + [["👤 Профиль", "🏠 Главное меню"]]
-    await message.answer(text, reply_markup=kb(rows))
+    return text, ikb(buttons)
 
 
-@router.message(F.text == "💰 Снять кассу")
-async def biz_collect(message: Message):
-    collected = db.collect_businesses(message.from_user.id)
+@router.callback_query(F.data == "nav_biz")
+async def biz_cb(callback: CallbackQuery):
+    txt, markup = build_biz_view(callback.from_user.id)
+    await callback.message.answer(txt, reply_markup=markup)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "biz_collect")
+async def biz_collect_cb(callback: CallbackQuery):
+    collected = db.collect_businesses(callback.from_user.id)
     msg = f"✅ Снято с кассы бизнесов: <b>+{collected:,} ₽</b>!" if collected > 0 else "Касса пока пуста."
-    await message.answer(msg, reply_markup=kb([["🏢 Бизнесы", "👤 Профиль"], ["🏠 Главное меню"]]))
+    await callback.message.answer(msg, reply_markup=ikb([[("🏢 Бизнесы", "nav_biz"), ("👤 Профиль", "nav_profile")]]))
+    await callback.answer()
 
 
-@router.message(F.text.in_(BUSINESSES.keys()))
-async def biz_buy(message: Message):
-    b = BUSINESSES[message.text]
+@router.callback_query(F.data.startswith("biz_buy:"))
+async def biz_buy_cb(callback: CallbackQuery):
+    b_key = callback.data.split(":", 1)[1]
+    found = next(((t, cfg) for t, cfg in BUSINESSES.items() if cfg["key"] == b_key), None)
+    if not found:
+        await callback.answer("Бизнес не найден", show_alert=True)
+        return
+    title, b = found
     ok, msg = db.buy_business(
-        message.from_user.id, b["key"], message.text, b["price"], b["hourly"], b["currency"], b["limit"]
+        callback.from_user.id, b["key"], title, b["price"], b["hourly"], b["currency"], b["limit"]
     )
-    await message.answer(("✅ " if ok else "❌ ") + msg, reply_markup=kb([["🏢 Бизнесы", "👤 Профиль"], ["🏠 Главное меню"]]))
+    await callback.message.answer(
+        ("✅ " if ok else "❌ ") + msg,
+        reply_markup=ikb([[("🏢 Бизнесы", "nav_biz"), ("👤 Профиль", "nav_profile")]]),
+    )
+    await callback.answer()
 
 
-# ================== БАНК (ВХОД ЧЕРЕЗ ПРОФИЛЬ) ==================
-@router.message(F.text == "🏦 Банк")
-async def bank_menu(message: Message, state: FSMContext):
-    await state.clear()
-    bank_bal = db.calc_bank_interest(message.from_user.id)
-    u = db.get_user(message.from_user.id)
+# ================== БАНК (ЧЕРЕЗ ПРОФИЛЬ) ==================
+def build_bank_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    bank_bal = db.calc_bank_interest(user_id)
+    u = db.get_user(user_id)
     text = (
         f"🏦 <b>Банк</b>\n\n"
         f"💳 На счёте: <b>{bank_bal:,} ₽</b>\n"
@@ -421,13 +481,28 @@ async def bank_menu(message: Message, state: FSMContext):
         f"📌 Ставка: <b>+3% каждые 24 часа</b>\n"
         f"📌 Комиссия: пополнение <b>5%</b>, снятие <b>2%</b>"
     )
-    await message.answer(text, reply_markup=kb([["📥 Положить в банк", "📤 Снять с банка"], ["👤 Профиль", "🏠 Главное меню"]]))
+    markup = ikb(
+        [
+            [("📥 Положить", "bank_dep"), ("📤 Снять", "bank_wd")],
+            [("👤 Профиль", "nav_profile")],
+        ]
+    )
+    return text, markup
 
 
-@router.message(F.text == "📥 Положить в банк")
-async def bank_dep_start(message: Message, state: FSMContext):
+@router.callback_query(F.data == "nav_bank")
+async def bank_cb(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    txt, markup = build_bank_view(callback.from_user.id)
+    await callback.message.answer(txt, reply_markup=markup)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "bank_dep")
+async def bank_dep_cb(callback: CallbackQuery, state: FSMContext):
     await state.set_state(BotStates.waiting_bank_dep)
-    await message.answer("Введи сумму в рублях для пополнения (комиссия 5%):", reply_markup=kb([["🏦 Банк", "🏠 Главное меню"]]))
+    await callback.message.answer("Введи сумму в рублях для пополнения (комиссия 5%):")
+    await callback.answer()
 
 
 @router.message(BotStates.waiting_bank_dep)
@@ -439,7 +514,7 @@ async def bank_dep_finish(message: Message, state: FSMContext):
     u = db.get_user(message.from_user.id)
     if amount < 100 or amount > u["rub"]:
         await state.clear()
-        await message.answer("Неверная сумма или не хватает рублей.", reply_markup=kb([["🏦 Банк", "🏠 Главное меню"]]))
+        await message.answer("Неверная сумма или не хватает рублей.", reply_markup=ikb([[("🏦 Банк", "nav_bank")]]))
         return
     fee = int(amount * 0.05)
     net = amount - fee
@@ -450,14 +525,15 @@ async def bank_dep_finish(message: Message, state: FSMContext):
     await state.clear()
     await message.answer(
         f"✅ Зачислено на вклад: <b>{net:,} ₽</b> (комиссия {fee:,} ₽).",
-        reply_markup=kb([["🏦 Банк", "👤 Профиль"], ["🏠 Главное меню"]]),
+        reply_markup=ikb([[("🏦 Банк", "nav_bank"), ("👤 Профиль", "nav_profile")]]),
     )
 
 
-@router.message(F.text == "📤 Снять с банка")
-async def bank_wd_start(message: Message, state: FSMContext):
+@router.callback_query(F.data == "bank_wd")
+async def bank_wd_cb(callback: CallbackQuery, state: FSMContext):
     await state.set_state(BotStates.waiting_bank_wd)
-    await message.answer("Введи сумму для снятия (комиссия 2%):", reply_markup=kb([["🏦 Банк", "🏠 Главное меню"]]))
+    await callback.message.answer("Введи сумму для снятия (комиссия 2%):")
+    await callback.answer()
 
 
 @router.message(BotStates.waiting_bank_wd)
@@ -469,7 +545,7 @@ async def bank_wd_finish(message: Message, state: FSMContext):
     bank_bal = db.calc_bank_interest(message.from_user.id)
     if amount < 100 or amount > bank_bal:
         await state.clear()
-        await message.answer("Неверная сумма или недостаточно средств в банке.", reply_markup=kb([["🏦 Банк", "🏠 Главное меню"]]))
+        await message.answer("Неверная сумма или недостаточно средств в банке.", reply_markup=ikb([[("🏦 Банк", "nav_bank")]]))
         return
     fee = int(amount * 0.02)
     net = amount - fee
@@ -479,38 +555,58 @@ async def bank_wd_finish(message: Message, state: FSMContext):
     await state.clear()
     await message.answer(
         f"✅ Выдано на руки: <b>{net:,} ₽</b> (комиссия {fee:,} ₽).",
-        reply_markup=kb([["🏦 Банк", "👤 Профиль"], ["🏠 Главное меню"]]),
+        reply_markup=ikb([[("🏦 Банк", "nav_bank"), ("👤 Профиль", "nav_profile")]]),
     )
 
 
 # ================== РЫНОК ==================
-@router.message(F.text == "🛒 Рынок")
-async def market_menu(message: Message, state: FSMContext):
-    await state.clear()
-    u = db.get_user(message.from_user.id)
-    ore = db.get_resource(message.from_user.id, "ore")
+def build_market_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    u = db.get_user(user_id)
+    ore = db.get_resource(user_id, "ore")
     lots = db.get_market_listings(10)
     lots_txt = (
         "\n".join(f"• Лот <code>#{l['id']}</code>: <b>{l['item_name']}</b> ({l['rarity']}) — <b>{l['price']:,} ₽</b>" for l in lots)
         if lots
         else "Пока активных лотов нет."
     )
-    await message.answer(
+    txt = (
         f"🛒 <b>Рынок предметов</b> (комиссия продажи 5%)\n"
-        f"💰 Баланс: <b>{u['rub']:,} ₽</b> | <b>{u['usd']:,} $</b> | 🪨 Руда: <b>{ore}</b>\n\n{lots_txt}",
-        reply_markup=kb([["💰 Продать скупщику", "📤 Выставить на рынок"], ["🛍 Купить лот"], ["🏠 Главное меню"]]),
+        f"💰 Баланс: <b>{u['rub']:,} ₽</b> | <b>{u['usd']:,} $</b> | 🪨 Руда: <b>{ore}</b>\n\n{lots_txt}"
     )
+    markup = ikb(
+        [
+            [("💰 Продать скупщику", "mkt_npc_sell"), ("📤 Выставить", "mkt_list")],
+            [("🛍 Купить лот", "mkt_buy"), ("🎒 Инвентарь", "nav_inv")],
+        ]
+    )
+    return txt, markup
 
 
-@router.message(F.text == "💰 Продать скупщику")
-async def npc_sell_start(message: Message, state: FSMContext):
-    inv = db.get_inventory(message.from_user.id)
+@router.message(F.text == "🛒 Рынок")
+async def market_msg(message: Message, state: FSMContext):
+    await state.clear()
+    txt, markup = build_market_view(message.from_user.id)
+    await message.answer(txt, reply_markup=markup)
+
+
+@router.callback_query(F.data == "nav_market")
+async def market_cb(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    txt, markup = build_market_view(callback.from_user.id)
+    await callback.message.answer(txt, reply_markup=markup)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "mkt_npc_sell")
+async def npc_sell_cb(callback: CallbackQuery, state: FSMContext):
+    inv = db.get_inventory(callback.from_user.id)
     if not inv:
-        await message.answer("Инвентарь пуст.", reply_markup=kb([["🛒 Рынок", "🏠 Главное меню"]]))
+        await callback.answer("Инвентарь пуст", show_alert=True)
         return
-    items_txt = "\n".join(f"• ID <code>{i['id']}</code>: <b>{i['name']}</b> ({i['rarity']}) — {i['sell_price']:,} ₽" for i in inv[:15])
+    items_txt = "\n".join(f"• ID <code>{i['id']}</code>: <b>{i['name']}</b> — {i['sell_price']:,} ₽" for i in inv[:15])
     await state.set_state(BotStates.waiting_npc_sell_id)
-    await message.answer(f"Введи <b>ID предмета</b> для продажи:\n\n{items_txt}", reply_markup=kb([["🛒 Рынок", "🏠 Главное меню"]]))
+    await callback.message.answer(f"Введи <b>ID предмета</b> для продажи:\n\n{items_txt}")
+    await callback.answer()
 
 
 @router.message(BotStates.waiting_npc_sell_id)
@@ -521,18 +617,19 @@ async def npc_sell_finish(message: Message, state: FSMContext):
     ok, price, name = db.sell_item_npc(message.from_user.id, int(message.text.strip()))
     await state.clear()
     msg = f"✅ Продано <b>{name}</b> за <b>+{price:,} ₽</b>!" if ok else "❌ Предмет не найден."
-    await message.answer(msg, reply_markup=kb([["🛒 Рынок", "🏠 Главное меню"]]))
+    await message.answer(msg, reply_markup=ikb([[("🛒 Рынок", "nav_market")]]))
 
 
-@router.message(F.text == "📤 Выставить на рынок")
-async def market_sell_start(message: Message, state: FSMContext):
-    inv = db.get_inventory(message.from_user.id)
+@router.callback_query(F.data == "mkt_list")
+async def market_list_cb(callback: CallbackQuery, state: FSMContext):
+    inv = db.get_inventory(callback.from_user.id)
     if not inv:
-        await message.answer("Инвентарь пуст.", reply_markup=kb([["🛒 Рынок", "🏠 Главное меню"]]))
+        await callback.answer("Инвентарь пуст", show_alert=True)
         return
     items_txt = "\n".join(f"• ID <code>{i['id']}</code>: <b>{i['name']}</b> ({i['rarity']})" for i in inv[:15])
     await state.set_state(BotStates.waiting_market_sell)
-    await message.answer(f"Отправь <code>ID ЦЕНА</code> (например <code>3 5000</code>):\n\n{items_txt}", reply_markup=kb([["🛒 Рынок", "🏠 Главное меню"]]))
+    await callback.message.answer(f"Отправь <code>ID ЦЕНА</code> (например <code>3 5000</code>):\n\n{items_txt}")
+    await callback.answer()
 
 
 @router.message(BotStates.waiting_market_sell)
@@ -543,13 +640,14 @@ async def market_sell_finish(message: Message, state: FSMContext):
         return
     ok, msg = db.list_item_market(message.from_user.id, int(parts[0]), int(parts[1]))
     await state.clear()
-    await message.answer(("✅ " if ok else "❌ ") + msg, reply_markup=kb([["🛒 Рынок", "🏠 Главное меню"]]))
+    await message.answer(("✅ " if ok else "❌ ") + msg, reply_markup=ikb([[("🛒 Рынок", "nav_market")]]))
 
 
-@router.message(F.text == "🛍 Купить лот")
-async def market_buy_start(message: Message, state: FSMContext):
+@router.callback_query(F.data == "mkt_buy")
+async def market_buy_cb(callback: CallbackQuery, state: FSMContext):
     await state.set_state(BotStates.waiting_market_buy_id)
-    await message.answer("Введи номер лота:", reply_markup=kb([["🛒 Рынок", "🏠 Главное меню"]]))
+    await callback.message.answer("Введи номер лота:")
+    await callback.answer()
 
 
 @router.message(BotStates.waiting_market_buy_id)
@@ -559,181 +657,270 @@ async def market_buy_finish(message: Message, state: FSMContext):
         return
     ok, msg = db.buy_market_listing(message.from_user.id, int(message.text.strip()))
     await state.clear()
-    await message.answer(("✅ " if ok else "❌ ") + msg, reply_markup=kb([["🛒 Рынок", "🏠 Главное меню"]]))
+    await message.answer(("✅ " if ok else "❌ ") + msg, reply_markup=ikb([[("🛒 Рынок", "nav_market")]]))
 
 
-# ================== РАБОТЫ + КРАФТ ==================
+# ================== РАБОТЫ + УРОВНИ + КД + КРАФТ ==================
+def build_works_menu(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    u = db.get_user(user_id)
+    ore = db.get_resource(user_id, "ore")
+    lvl_info = (
+        f"⭐ Уровень: <b>{u['level']}/{db.MAX_LEVEL}</b> (максимум)"
+        if u["level"] >= db.MAX_LEVEL
+        else f"⭐ Уровень: <b>{u['level']}/{db.MAX_LEVEL}</b> ({u['xp_in_level']}/{u['xp_need']} XP)"
+    )
+    txt = (
+        f"💼 <b>Работы и Крафт</b>\n"
+        f"{lvl_info}\n"
+        f"⚡ Нач. стамина: <b>{u['starter_stamina']}/{u['max_starter_stamina']}</b> | "
+        f"🔋 Стамина работ: <b>{u['work_stamina']}/{u['max_work_stamina']}</b>\n"
+        f"🪨 Руда: <b>{ore}</b>"
+    )
+    markup = ikb(
+        [
+            [("🟢 Начальные", "w_cat:Начальные"), ("🟡 Средние", "w_cat:Средние"), ("🔴 Профи", "w_cat:Профи")],
+            [("🔨 Крафт (за руду)", "nav_craft")],
+        ]
+    )
+    return txt, markup
+
+
 @router.message(F.text == "💼 Работы")
-@router.message(F.text == "⬅️ К работам")
-async def works_categories(message: Message, state: FSMContext):
+async def works_msg(message: Message, state: FSMContext):
     await state.clear()
-    u = db.get_user(message.from_user.id)
-    ore = db.get_resource(message.from_user.id, "ore")
-    text = (
-        f"💼 <b>Работы</b> (без КД)\n"
-        f"⚡ Начальная стамина: <b>{u['starter_stamina']}/{u['max_starter_stamina']}</b>\n"
-        f"🔋 Стамина остальных работ: <b>{u['work_stamina']}/{u['max_work_stamina']}</b>\n"
-        f"🪨 Руда: <b>{ore}</b>\n\n"
-        f"Выбери категорию работ или перейди в крафт:"
+    txt, markup = build_works_menu(message.from_user.id)
+    await message.answer(txt, reply_markup=markup)
+
+
+@router.callback_query(F.data == "nav_works")
+async def works_cb(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    txt, markup = build_works_menu(callback.from_user.id)
+    await callback.message.answer(txt, reply_markup=markup)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("w_cat:"))
+async def works_cat_cb(callback: CallbackQuery):
+    cat = callback.data.split(":", 1)[1]
+    u = db.get_user(callback.from_user.id)
+    jobs = JOBS.get(cat, {})
+    rows: list[list[tuple[str, str]]] = []
+    lines = []
+    for j_name, info in jobs.items():
+        lock = f"🔒 {info['req_level']} ур." if u["level"] < info["req_level"] else f"✅ {info['req_level']} ур."
+        cd_left = db.get_job_cd_left(callback.from_user.id, j_name)
+        cd_str = f"КД {cd_left}с" if cd_left > 0 else f"КД {info['cd']}с"
+        lines.append(f"• <b>{j_name}</b> — {lock} | {cd_str} | +{info['xp']} XP")
+        rows.append([(f"{j_name} ({lock})", f"w_card:{j_name}")])
+    rows.append([("🔨 Крафт", "nav_craft"), ("⬅️ Назад", "nav_works")])
+    await callback.message.answer(
+        f"💼 <b>{cat} работы</b> (твой уровень: <b>{u['level']}</b>)\n\n" + "\n".join(lines),
+        reply_markup=ikb(rows),
     )
-    await message.answer(
-        text,
-        reply_markup=kb(
-            [
-                ["🟢 Начальные", "🟡 Средние", "🔴 Профи"],
-                ["🔨 Крафт", "🏠 Главное меню"],
-            ]
-        ),
-    )
+    await callback.answer()
 
 
-@router.message(F.text.in_({"🟢 Начальные", "🟡 Средние", "🔴 Профи"}))
-async def works_list(message: Message, state: FSMContext):
-    cat = message.text.split(" ", 1)[1]
-    await state.update_data(job_cat=cat)
-    job_names = list(JOBS[cat].keys())
-    rows = [[name] for name in job_names] + [["🔨 Крафт", "⬅️ К работам"], ["🏠 Главное меню"]]
-    await message.answer(f"💼 <b>Работы — {cat}</b>\nВыбери работу, чтобы открыть карточку:", reply_markup=kb(rows))
-
-
-def find_job(name: str):
-    for cat, jobs in JOBS.items():
-        if name in jobs:
-            return cat, jobs[name]
-    return None, None
-
-
-@router.message(F.text.func(lambda t: find_job(t or "")[1] is not None))
-async def job_card(message: Message, state: FSMContext):
-    cat, info = find_job(message.text)
-    await state.update_data(selected_job=message.text, job_cat=cat)
-    u = db.get_user(message.from_user.id)
-    if info["pool"] == "starter":
-        stam_label = f"⚡ Начальная стамина: <b>{info['stamina']}</b> (у тебя {u['starter_stamina']}/{u['max_starter_stamina']})"
-    else:
-        stam_label = f"🔋 Стамина работ: <b>{info['stamina']}</b> (у тебя {u['work_stamina']}/{u['max_work_stamina']})"
-
+def build_job_card(user_id: int, job_name: str) -> tuple[str, InlineKeyboardMarkup] | None:
+    cat, info = find_job(job_name)
+    if not info:
+        return None
+    u = db.get_user(user_id)
+    cd_left = db.get_job_cd_left(user_id, job_name)
+    st_cur = u["starter_stamina"] if info["pool"] == "starter" else u["work_stamina"]
+    st_max = u["max_starter_stamina"] if info["pool"] == "starter" else u["max_work_stamina"]
+    st_label = "Начальная стамина" if info["pool"] == "starter" else "Стамина работ"
     ore_line = (
         f"🪨 Руда: шанс <b>{info['ore_chance']}%</b> (+{info['ore_min']}–{info['ore_max']} шт.)\n"
         if info["ore_chance"] > 0
         else ""
     )
-    text = (
-        f"📋 <b>Карточка работы: {message.text}</b>\n"
+    cd_line = f"⏳ Осталось КД: <b>{cd_left} сек.</b>" if cd_left > 0 else f"⏱ Кулдаун: <b>{info['cd']} сек.</b>"
+    txt = (
+        f"📋 <b>{job_name}</b> ({cat})\n"
         f"<i>{info['desc']}</i>\n\n"
+        f"⭐ Требуемый уровень: <b>{info['req_level']}</b> (у тебя <b>{u['level']}</b>)\n"
         f"💵 Выплата: <b>{info['min']:,} – {info['max']:,} ₽</b>\n"
+        f"✨ Опыт: <b>+{info['xp']} XP</b>\n"
         f"{ore_line}"
-        f"{stam_label}\n"
+        f"⚡ {st_label}: <b>{info['stamina']}</b> (у тебя {st_cur}/{st_max})\n"
         f"🎯 Шанс успеха: <b>{info['chance']}%</b>\n"
-        f"⏱ Кулдаун: <b>Нет</b>"
+        f"{cd_line}"
     )
-    await message.answer(text, reply_markup=kb([["✅ Работать"], ["⬅️ К работам", "🏠 Главное меню"]]))
+    markup = ikb(
+        [
+            [("✅ Работать", f"w_work:{job_name}"), ("🔄 Обновить", f"w_card:{job_name}")],
+            [("⬅️ Назад", f"w_cat:{cat}"), ("💼 К работам", "nav_works")],
+        ]
+    )
+    return txt, markup
 
 
-@router.message(F.text == "✅ Работать")
-async def do_work(message: Message, state: FSMContext):
-    data = await state.get_data()
-    job_name = data.get("selected_job")
-    _, info = find_job(job_name or "")
+@router.callback_query(F.data.startswith("w_card:"))
+async def job_card_cb(callback: CallbackQuery):
+    j_name = callback.data.split(":", 1)[1]
+    res = build_job_card(callback.from_user.id, j_name)
+    if not res:
+        await callback.answer("Работа не найдена", show_alert=True)
+        return
+    txt, markup = res
+    await callback.message.answer(txt, reply_markup=markup)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("w_work:"))
+async def do_work_cb(callback: CallbackQuery):
+    j_name = callback.data.split(":", 1)[1]
+    cat, info = find_job(j_name)
     if not info:
-        await message.answer("Сначала выбери работу.", reply_markup=main_menu_kb(message.from_user.id))
+        await callback.answer("Работа не найдена", show_alert=True)
         return
 
-    if not db.spend_stamina(message.from_user.id, info["pool"], info["stamina"]):
-        u = db.get_user(message.from_user.id)
-        cur_st = u["starter_stamina"] if info["pool"] == "starter" else u["work_stamina"]
-        pool_name = "начальной стамины" if info["pool"] == "starter" else "стамины работ"
-        await message.answer(
-            f"⚡ Не хватает {pool_name}! Нужно <b>{info['stamina']}</b>, у тебя <b>{cur_st}</b>.",
-            reply_markup=kb([["✅ Работать"], ["⬅️ К работам", "🏠 Главное меню"]]),
-        )
+    u = db.get_user(callback.from_user.id)
+    if u["level"] < info["req_level"]:
+        await callback.answer(f"Нужен {info['req_level']} уровень (у тебя {u['level']})", show_alert=True)
         return
+
+    cd_left = db.get_job_cd_left(callback.from_user.id, j_name)
+    if cd_left > 0:
+        await callback.answer(f"Кулдаун! Подожди ещё {cd_left} сек.", show_alert=True)
+        return
+
+    if not db.spend_stamina(callback.from_user.id, info["pool"], info["stamina"]):
+        await callback.answer("Не хватает стамины!", show_alert=True)
+        return
+
+    db.set_job_cd(callback.from_user.id, j_name, info["cd"])
 
     lines = []
     if random.randint(1, 100) <= info["chance"]:
         pay = random.randint(info["min"], info["max"])
-        db.add_balance(message.from_user.id, rub=pay)
+        db.add_balance(callback.from_user.id, rub=pay)
+        db.credit_limited_business("lim_work", max(10, pay // 20))
         lines.append(f"✅ Оплата: <b>+{pay:,} ₽</b>")
     else:
         lines.append("❌ Основную оплату получить не удалось.")
 
     if info["ore_chance"] > 0 and random.randint(1, 100) <= info["ore_chance"]:
         ore_got = random.randint(info["ore_min"], info["ore_max"])
-        db.add_resource(message.from_user.id, "ore", ore_got)
+        db.add_resource(callback.from_user.id, "ore", ore_got)
         lines.append(f"🪨 Добыто руды: <b>+{ore_got} шт.</b>")
 
-    u = db.get_user(message.from_user.id)
-    ore_total = db.get_resource(message.from_user.id, "ore")
-    text = (
-        f"🛠 <b>{job_name}</b>\n"
+    new_lvl, leveled_up = db.add_xp(callback.from_user.id, info["xp"])
+    lines.append(f"✨ Получено опыта: <b>+{info['xp']} XP</b>")
+    if leveled_up:
+        lines.append(f"🎉 <b>НОВЫЙ УРОВЕНЬ! Теперь у тебя {new_lvl} уровень!</b>")
+
+    u2 = db.get_user(callback.from_user.id)
+    ore_total = db.get_resource(callback.from_user.id, "ore")
+    txt = (
+        f"🛠 <b>{j_name}</b> (КД {info['cd']} сек.)\n"
         + "\n".join(lines)
-        + f"\n\n💰 Баланс: <b>{u['rub']:,} ₽</b> | 🪨 Руда: <b>{ore_total}</b>\n"
-        f"⚡ Нач. стамина: <b>{u['starter_stamina']}/{u['max_starter_stamina']}</b> | "
-        f"🔋 Стамина работ: <b>{u['work_stamina']}/{u['max_work_stamina']}</b>"
+        + f"\n\n💰 Баланс: <b>{u2['rub']:,} ₽</b> | 🪨 Руда: <b>{ore_total}</b>\n"
+        f"⭐ Уровень: <b>{u2['level']}/{db.MAX_LEVEL}</b> | "
+        f"⚡ Нач. стам.: <b>{u2['starter_stamina']}/{u2['max_starter_stamina']}</b> | "
+        f"🔋 Стам. работ: <b>{u2['work_stamina']}/{u2['max_work_stamina']}</b>"
     )
-    await message.answer(text, reply_markup=kb([["✅ Работать"], ["⬅️ К работам", "🏠 Главное меню"]]))
+    await callback.message.answer(
+        txt,
+        reply_markup=ikb(
+            [
+                [("🔄 Ещё раз (когда спадёт КД)", f"w_card:{j_name}")],
+                [("⬅️ Назад к списку", f"w_cat:{cat}"), ("💼 К работам", "nav_works")],
+            ]
+        ),
+    )
+    await callback.answer()
 
 
-@router.message(F.text == "🔨 Крафт")
-async def craft_menu(message: Message):
-    ore = db.get_resource(message.from_user.id, "ore")
+# ---------- КРАФТ ЗА РУДУ ----------
+def build_craft_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    ore = db.get_resource(user_id, "ore")
     total_w = sum(x[5] for x in CRAFT_ITEMS_TABLE)
     lines = []
-    for name, rarity, sell_price, eff, val, w in CRAFT_ITEMS_TABLE:
+    for name, rarity, sell_price, _, _, w in CRAFT_ITEMS_TABLE:
         pct = round(w * 100 / total_w, 1)
-        lines.append(f"• {rarity} <b>{name}</b> — {pct}% (продажа {sell_price:,} ₽)")
-
-    text = (
+        lines.append(f"• {rarity} <b>{name}</b> — {pct}% (скупщик {sell_price:,} ₽)")
+    txt = (
         f"🔨 <b>Крафт предметов за руду</b>\n"
         f"Стоимость крафта: <b>{CRAFT_ORE_COST} 🪨 руды</b> (у тебя <b>{ore}</b>)\n\n"
         + "\n".join(lines)
     )
-    await message.answer(text, reply_markup=kb([["⚒ Скрафтить предмет"], ["🎒 Инвентарь", "⬅️ К работам"], ["🏠 Главное меню"]]))
+    markup = ikb(
+        [
+            [(f"⚒ Скрафтить ({CRAFT_ORE_COST} руды)", "craft_do")],
+            [("🎒 Инвентарь", "nav_inv"), ("💼 К работам", "nav_works")],
+        ]
+    )
+    return txt, markup
 
 
-@router.message(F.text == "⚒ Скрафтить предмет")
-async def do_craft(message: Message):
-    ore = db.get_resource(message.from_user.id, "ore")
+@router.callback_query(F.data == "nav_craft")
+async def craft_cb(callback: CallbackQuery):
+    txt, markup = build_craft_view(callback.from_user.id)
+    await callback.message.answer(txt, reply_markup=markup)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "craft_do")
+async def do_craft_cb(callback: CallbackQuery):
+    ore = db.get_resource(callback.from_user.id, "ore")
     if ore < CRAFT_ORE_COST:
-        await message.answer(
-            f"❌ Нужно <b>{CRAFT_ORE_COST}</b> руды, у тебя <b>{ore}</b>.",
-            reply_markup=kb([["💼 Работы", "🏠 Главное меню"]]),
-        )
+        await callback.answer(f"Нужно {CRAFT_ORE_COST} руды, у тебя {ore}", show_alert=True)
         return
 
-    db.add_resource(message.from_user.id, "ore", -CRAFT_ORE_COST)
+    db.add_resource(callback.from_user.id, "ore", -CRAFT_ORE_COST)
     weights = [x[5] for x in CRAFT_ITEMS_TABLE]
     chosen = random.choices(CRAFT_ITEMS_TABLE, weights=weights, k=1)[0]
     name, rarity, sell_price, eff_type, eff_val, _ = chosen
-    db.add_item(message.from_user.id, name, rarity, sell_price, eff_type, eff_val)
+    db.add_item(callback.from_user.id, name, rarity, sell_price, eff_type, eff_val)
+    db.add_xp(callback.from_user.id, 45)
 
-    ore_left = db.get_resource(message.from_user.id, "ore")
-    await message.answer(
+    ore_left = db.get_resource(callback.from_user.id, "ore")
+    await callback.message.answer(
         f"🎉 Скрафчено: <b>{name}</b> ({rarity})\n"
-        f"💵 Цена продажи: <b>{sell_price:,} ₽</b>\n"
+        f"💵 Цена продажи: <b>{sell_price:,} ₽</b> | +45 XP\n"
         f"🪨 Осталось руды: <b>{ore_left}</b>",
-        reply_markup=kb([["⚒ Скрафтить предмет"], ["🎒 Инвентарь", "⬅️ К работам"], ["🏠 Главное меню"]]),
+        reply_markup=ikb(
+            [
+                [(f"⚒ Скрафтить ещё ({CRAFT_ORE_COST} руды)", "craft_do")],
+                [("🎒 Инвентарь", "nav_inv"), ("💼 К работам", "nav_works")],
+            ]
+        ),
     )
+    await callback.answer()
 
 
 # ================== КАЗИНО (КОСТИ 2-5 ИГРОКОВ + БЛЭКДЖЕК) ==================
-@router.message(F.text == "🎰 Казино")
-async def casino_menu(message: Message, state: FSMContext):
-    await state.clear()
-    u = db.get_user(message.from_user.id)
-    await message.answer(
+def build_casino_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    u = db.get_user(user_id)
+    txt = (
         f"🎰 <b>Казино</b>\n"
         f"💰 Баланс: <b>{u['rub']:,} ₽</b>\n\n"
-        f"• <b>🎲 Кости</b> — комнаты на 2–5 игроков.\n"
-        f"• <b>🃏 Блэкджек</b> — игра против дилера.",
-        reply_markup=kb([["🎲 Кости", "🃏 Блэкджек"], ["🏠 Главное меню"]]),
+        f"• <b>🎲 Кости</b> — PvP-комнаты от 2 до 5 игроков.\n"
+        f"• <b>🃏 Блэкджек</b> — игра против дилера."
     )
+    markup = ikb([[("🎲 Кости (2–5 игроков)", "nav_dice"), ("🃏 Блэкджек", "nav_bj")]])
+    return txt, markup
+
+
+@router.message(F.text == "🎰 Казино")
+async def casino_msg(message: Message, state: FSMContext):
+    await state.clear()
+    txt, markup = build_casino_view(message.from_user.id)
+    await message.answer(txt, reply_markup=markup)
+
+
+@router.callback_query(F.data == "nav_casino")
+async def casino_cb(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    txt, markup = build_casino_view(callback.from_user.id)
+    await callback.message.answer(txt, reply_markup=markup)
+    await callback.answer()
 
 
 # ---------- КОСТИ (2–5 ИГРОКОВ) ----------
-@router.message(F.text == "🎲 Кости")
-async def dice_rooms_menu(message: Message, state: FSMContext):
-    await state.clear()
+def build_dice_rooms_view() -> tuple[str, InlineKeyboardMarkup]:
     rooms = db.get_dice_rooms(10)
     if rooms:
         rooms_txt = "\n".join(
@@ -743,21 +930,30 @@ async def dice_rooms_menu(message: Message, state: FSMContext):
         )
     else:
         rooms_txt = "Открытых комнат пока нет."
-
-    await message.answer(
-        f"🎲 <b>Кости (от 2 до 5 игроков в комнате)</b>\n\n{rooms_txt}",
-        reply_markup=kb([["➕ Создать комнату", "🎯 Войти в комнату"], ["🎰 Казино", "🏠 Главное меню"]]),
+    txt = f"🎲 <b>Кости (от 2 до 5 игроков в комнате)</b>\n\n{rooms_txt}"
+    markup = ikb(
+        [
+            [("➕ Создать комнату", "dice_create"), ("🎯 Войти по ID", "dice_join")],
+            [("🔄 Обновить список", "nav_dice"), ("🎰 В казино", "nav_casino")],
+        ]
     )
+    return txt, markup
 
 
-@router.message(F.text == "➕ Создать комнату")
-async def dice_create_start(message: Message, state: FSMContext):
-    u = db.get_user(message.from_user.id)
+@router.callback_query(F.data == "nav_dice")
+async def dice_rooms_cb(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    txt, markup = build_dice_rooms_view()
+    await callback.message.answer(txt, reply_markup=markup)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "dice_create")
+async def dice_create_cb(callback: CallbackQuery, state: FSMContext):
+    u = db.get_user(callback.from_user.id)
     await state.set_state(BotStates.waiting_dice_bet)
-    await message.answer(
-        f"Введи ставку для комнаты (баланс: <b>{u['rub']:,} ₽</b>, мин. 100 ₽):",
-        reply_markup=kb([["🎲 Кости", "🏠 Главное меню"]]),
-    )
+    await callback.message.answer(f"Введи ставку для комнаты (баланс: <b>{u['rub']:,} ₽</b>, мин. 100 ₽):")
+    await callback.answer()
 
 
 @router.message(BotStates.waiting_dice_bet)
@@ -769,15 +965,12 @@ async def dice_create_bet(message: Message, state: FSMContext):
     u = db.get_user(message.from_user.id, message.from_user.first_name or "Игрок")
     if bet < 100 or bet > u["rub"]:
         await state.clear()
-        await message.answer("Ставка от 100 ₽ и не больше баланса.", reply_markup=kb([["🎲 Кости", "🏠 Главное меню"]]))
+        await message.answer("Ставка от 100 ₽ и не больше баланса.", reply_markup=ikb([[("🎲 Кости", "nav_dice")]]))
         return
 
     await state.update_data(dice_bet=bet)
     await state.set_state(BotStates.waiting_dice_players)
-    await message.answer(
-        "Сколько игроков будет в комнате? Введи число от <b>2</b> до <b>5</b>:",
-        reply_markup=kb([["🎲 Кости", "🏠 Главное меню"]]),
-    )
+    await message.answer("Сколько игроков будет в комнате? Введи число от <b>2</b> до <b>5</b>:")
 
 
 @router.message(BotStates.waiting_dice_players)
@@ -795,7 +988,7 @@ async def dice_create_finish(message: Message, state: FSMContext):
     u = db.get_user(message.from_user.id, message.from_user.first_name or "Игрок")
     if bet < 100 or bet > u["rub"]:
         await state.clear()
-        await message.answer("Не хватает средств для ставки.", reply_markup=kb([["🎲 Кости", "🏠 Главное меню"]]))
+        await message.answer("Не хватает средств для ставки.", reply_markup=ikb([[("🎲 Кости", "nav_dice")]]))
         return
 
     db.add_balance(message.from_user.id, rub=-bet)
@@ -803,16 +996,21 @@ async def dice_create_finish(message: Message, state: FSMContext):
     await state.clear()
     await message.answer(
         f"✅ Комната <code>#{room_id}</code> создана!\n"
-        f"Ставка: <b>{bet:,} ₽</b> | Игроков: <b>1/{max_p}</b>.\n"
-        f"Нажми кнопку ниже, чтобы бросить свой кубик.",
-        reply_markup=dice_room_inline_kb(room_id),
+        f"Ставка: <b>{bet:,} ₽</b> | Игроков: <b>1/{max_p}</b>.",
+        reply_markup=ikb(
+            [
+                [("🎲 Бросить кости", f"dice_roll:{room_id}"), ("🔄 Обновить", f"dice_view:{room_id}")],
+                [("🎲 К комнатам", "nav_dice")],
+            ]
+        ),
     )
 
 
-@router.message(F.text == "🎯 Войти в комнату")
-async def dice_join_start(message: Message, state: FSMContext):
+@router.callback_query(F.data == "dice_join")
+async def dice_join_cb(callback: CallbackQuery, state: FSMContext):
     await state.set_state(BotStates.waiting_dice_join_id)
-    await message.answer("Введи ID комнаты:", reply_markup=kb([["🎲 Кости", "🏠 Главное меню"]]))
+    await callback.message.answer("Введи ID комнаты:")
+    await callback.answer()
 
 
 @router.message(BotStates.waiting_dice_join_id)
@@ -825,19 +1023,22 @@ async def dice_join_finish(message: Message, state: FSMContext):
     room, players = db.get_dice_room_details(room_id)
     if not room:
         await state.clear()
-        await message.answer("Комната не найдена.", reply_markup=kb([["🎲 Кости", "🏠 Главное меню"]]))
+        await message.answer("Комната не найдена.", reply_markup=ikb([[("🎲 Кости", "nav_dice")]]))
         return
     if any(p["user_id"] == message.from_user.id for p in players):
         await state.clear()
-        await message.answer(f"Ты уже в комнате <code>#{room_id}</code>.", reply_markup=dice_room_inline_kb(room_id))
+        await message.answer(
+            f"Ты уже в комнате <code>#{room_id}</code>.",
+            reply_markup=ikb([[("🎲 Бросить кости", f"dice_roll:{room_id}")]]),
+        )
         return
     if len(players) >= room["max_players"]:
         await state.clear()
-        await message.answer("Комната уже заполнена.", reply_markup=kb([["🎲 Кости", "🏠 Главное меню"]]))
+        await message.answer("Комната уже заполнена.", reply_markup=ikb([[("🎲 Кости", "nav_dice")]]))
         return
     if joiner["rub"] < room["bet"]:
         await state.clear()
-        await message.answer(f"Нужно <b>{room['bet']:,} ₽</b> для входа.", reply_markup=kb([["🎲 Кости", "🏠 Главное меню"]]))
+        await message.answer(f"Нужно <b>{room['bet']:,} ₽</b> для входа.", reply_markup=ikb([[("🎲 Кости", "nav_dice")]]))
         return
 
     db.add_balance(message.from_user.id, rub=-room["bet"])
@@ -845,13 +1046,17 @@ async def dice_join_finish(message: Message, state: FSMContext):
     await state.clear()
     if not ok:
         db.add_balance(message.from_user.id, rub=room["bet"])
-        await message.answer("Не удалось войти в комнату.", reply_markup=kb([["🎲 Кости", "🏠 Главное меню"]]))
+        await message.answer("Не удалось войти в комнату.", reply_markup=ikb([[("🎲 Кости", "nav_dice")]]))
         return
 
     await message.answer(
-        f"✅ Ты вошёл в комнату <code>#{room_id}</code> ({len(updated)}/{room['max_players']} игроков, ставка {room['bet']:,} ₽).\n"
-        f"Бросай кости!",
-        reply_markup=dice_room_inline_kb(room_id),
+        f"✅ Ты вошёл в комнату <code>#{room_id}</code> ({len(updated)}/{room['max_players']} игроков, ставка {room['bet']:,} ₽).",
+        reply_markup=ikb(
+            [
+                [("🎲 Бросить кости", f"dice_roll:{room_id}"), ("🔄 Обновить", f"dice_view:{room_id}")],
+                [("🎲 К комнатам", "nav_dice")],
+            ]
+        ),
     )
 
 
@@ -867,7 +1072,12 @@ async def finish_dice_room_if_ready(bot: Bot, chat_id: int, room_id: int):
         await bot.send_message(
             chat_id,
             f"🎲 Комната <code>#{room_id}</code> ({len(players)}/{room['max_players']} игроков):\n{status_lines}",
-            reply_markup=dice_room_inline_kb(room_id),
+            reply_markup=ikb(
+                [
+                    [("🎲 Бросить кости", f"dice_roll:{room_id}"), ("🔄 Обновить", f"dice_view:{room_id}")],
+                    [("🎲 К комнатам", "nav_dice")],
+                ]
+            ),
         )
         return
 
@@ -891,7 +1101,7 @@ async def finish_dice_room_if_ready(bot: Bot, chat_id: int, room_id: int):
     final_msg = f"🎲 <b>Итоги комнаты #{room_id}</b>\n{rolls_txt}\n\n{outcome}"
     for p in players:
         try:
-            await bot.send_message(p["user_id"], final_msg, reply_markup=kb([["🎲 Кости", "🎰 Казино"], ["🏠 Главное меню"]]))
+            await bot.send_message(p["user_id"], final_msg, reply_markup=ikb([[("🎲 Кости", "nav_dice"), ("🎰 Казино", "nav_casino")]]))
         except Exception:
             pass
 
@@ -909,7 +1119,12 @@ async def dice_view_cb(callback: CallbackQuery):
     )
     await callback.message.answer(
         f"🎲 Комната <code>#{room_id}</code> ({len(players)}/{room['max_players']} игроков):\n{status_lines}",
-        reply_markup=dice_room_inline_kb(room_id),
+        reply_markup=ikb(
+            [
+                [("🎲 Бросить кости", f"dice_roll:{room_id}"), ("🔄 Обновить", f"dice_view:{room_id}")],
+                [("🎲 К комнатам", "nav_dice")],
+            ]
+        ),
     )
     await callback.answer()
 
@@ -948,29 +1163,22 @@ async def dice_roll_cb(callback: CallbackQuery):
 
 
 # ---------- БЛЭКДЖЕК (ПРОТИВ ДИЛЕРА) ----------
-@router.message(F.text == "🃏 Блэкджек")
-async def bj_start(message: Message, state: FSMContext):
+@router.callback_query(F.data == "nav_bj")
+async def bj_start_cb(callback: CallbackQuery, state: FSMContext):
     await state.clear()
-    u = db.get_user(message.from_user.id)
+    u = db.get_user(callback.from_user.id)
     await state.set_state(BotStates.waiting_bj_bet)
-    await message.answer(
+    await callback.message.answer(
         f"🃏 <b>Блэкджек против дилера</b>\n"
         f"Набери ближе к 21, не перебрав. Баланс: <b>{u['rub']:,} ₽</b>.\n\nВведи ставку числом:",
-        reply_markup=kb([["🎰 Казино", "🏠 Главное меню"]]),
+        reply_markup=ikb([[("🎰 В казино", "nav_casino")]]),
     )
+    await callback.answer()
 
 
 @router.message(BotStates.waiting_bj_bet)
 async def bj_deal(message: Message, state: FSMContext):
     txt = (message.text or "").strip()
-    if txt in {"🎰 Казино", "🏠 Главное меню"}:
-        await state.clear()
-        if txt == "🎰 Казино":
-            await casino_menu(message, state)
-        else:
-            await cmd_start(message, state)
-        return
-
     if not txt.isdigit():
         await message.answer("Введи ставку числом (например, <code>1000</code>).")
         return
@@ -979,7 +1187,7 @@ async def bj_deal(message: Message, state: FSMContext):
     u = db.get_user(message.from_user.id)
     if bet < 100 or bet > u["rub"]:
         await state.clear()
-        await message.answer("Ставка от 100 ₽ и не больше баланса.", reply_markup=kb([["🃏 Блэкджек", "🎰 Казино"], ["🏠 Главное меню"]]))
+        await message.answer("Ставка от 100 ₽ и не больше баланса.", reply_markup=ikb([[("🃏 Блэкджек", "nav_bj"), ("🎰 Казино", "nav_casino")]]))
         return
 
     db.add_balance(message.from_user.id, rub=-bet)
@@ -993,7 +1201,7 @@ async def bj_deal(message: Message, state: FSMContext):
         await state.clear()
         await message.answer(
             f"🃏 <b>БЛЭКДЖЕК!</b>\nТвои карты: {fmt_cards(player)} = <b>21</b>\nВыигрыш: <b>+{win:,} ₽</b>!",
-            reply_markup=kb([["🃏 Блэкджек", "🎰 Казино"], ["🏠 Главное меню"]]),
+            reply_markup=ikb([[("🃏 Сыграть ещё", "nav_bj"), ("🎰 Казино", "nav_casino")]]),
         )
         return
 
@@ -1004,15 +1212,14 @@ async def bj_deal(message: Message, state: FSMContext):
         f"Дилер: {fmt_cards([dealer[0]])} [?]\n"
         f"Твои карты: {fmt_cards(player)} = <b>{p_score}</b>\n\n"
         f"Введи <code>1</code> (взять карту) или <code>2</code> (хватит) либо нажми кнопку:",
-        reply_markup=bj_inline_kb(),
+        reply_markup=ikb([[("➕ Взять карту (1)", "bj_hit"), ("✋ Хватит (2)", "bj_stand")]]),
     )
-    await message.answer("Выбор хода:", reply_markup=kb([["➕ Взять карту", "✋ Хватит"], ["🎰 Казино", "🏠 Главное меню"]]))
 
 
 async def perform_bj_hit(user_id: int, chat_id: int, bot: Bot, state: FSMContext):
     data = await state.get_data()
     if "bj_player" not in data:
-        await bot.send_message(chat_id, "Нет активной партии.", reply_markup=kb([["🃏 Блэкджек", "🎰 Казино"], ["🏠 Главное меню"]]))
+        await bot.send_message(chat_id, "Нет активной партии.", reply_markup=ikb([[("🃏 Блэкджек", "nav_bj"), ("🎰 Казино", "nav_casino")]]))
         return
 
     player = data["bj_player"]
@@ -1027,7 +1234,7 @@ async def perform_bj_hit(user_id: int, chat_id: int, bot: Bot, state: FSMContext
         await bot.send_message(
             chat_id,
             f"💥 Перебор! Карты: {fmt_cards(player)} = <b>{p_score}</b>.\nПроиграно <b>{bet:,} ₽</b>.",
-            reply_markup=kb([["🃏 Блэкджек", "🎰 Казино"], ["🏠 Главное меню"]]),
+            reply_markup=ikb([[("🃏 Сыграть ещё", "nav_bj"), ("🎰 Казино", "nav_casino")]]),
         )
         return
 
@@ -1036,14 +1243,14 @@ async def perform_bj_hit(user_id: int, chat_id: int, bot: Bot, state: FSMContext
         chat_id,
         f"🃏 Твои карты: {fmt_cards(player)} = <b>{p_score}</b>\nДилер: {fmt_cards([dealer[0]])} [?]\n"
         f"Введи <code>1</code> — взять карту или <code>2</code> — хватит:",
-        reply_markup=bj_inline_kb(),
+        reply_markup=ikb([[("➕ Взять карту (1)", "bj_hit"), ("✋ Хватит (2)", "bj_stand")]]),
     )
 
 
 async def perform_bj_stand(user_id: int, chat_id: int, bot: Bot, state: FSMContext):
     data = await state.get_data()
     if "bj_player" not in data:
-        await bot.send_message(chat_id, "Нет активной партии.", reply_markup=kb([["🃏 Блэкджек", "🎰 Казино"], ["🏠 Главное меню"]]))
+        await bot.send_message(chat_id, "Нет активной партии.", reply_markup=ikb([[("🃏 Блэкджек", "nav_bj"), ("🎰 Казино", "nav_casino")]]))
         return
 
     player = data["bj_player"]
@@ -1071,23 +1278,22 @@ async def perform_bj_stand(user_id: int, chat_id: int, bot: Bot, state: FSMConte
     await bot.send_message(
         chat_id,
         f"Дилер: {fmt_cards(dealer)} = <b>{d_score}</b>\nТвои карты: {fmt_cards(player)} = <b>{p_score}</b>\n\n{res}",
-        reply_markup=kb([["🃏 Блэкджек", "🎰 Казино"], ["🏠 Главное меню"]]),
+        reply_markup=ikb([[("🃏 Сыграть ещё", "nav_bj"), ("🎰 Казино", "nav_casino")]]),
     )
 
 
 @router.message(BotStates.waiting_bj_turn)
 async def bj_turn_text(message: Message, state: FSMContext):
     txt = (message.text or "").strip()
-    if txt in {"➕ Взять карту", "1"}:
+    if txt == "1":
         await perform_bj_hit(message.from_user.id, message.chat.id, message.bot, state)
-    elif txt in {"✋ Хватит", "2"}:
+    elif txt == "2":
         await perform_bj_stand(message.from_user.id, message.chat.id, message.bot, state)
-    elif txt == "🎰 Казино":
-        await casino_menu(message, state)
-    elif txt == "🏠 Главное меню":
-        await cmd_start(message, state)
     else:
-        await message.answer("Введи <code>1</code> (взять карту) или <code>2</code> (хватит).", reply_markup=bj_inline_kb())
+        await message.answer(
+            "Введи <code>1</code> (взять карту) или <code>2</code> (хватит) либо нажми кнопку:",
+            reply_markup=ikb([[("➕ Взять карту (1)", "bj_hit"), ("✋ Хватит (2)", "bj_stand")]]),
+        )
 
 
 @router.callback_query(F.data == "bj_hit")
@@ -1103,52 +1309,82 @@ async def bj_stand_cb(callback: CallbackQuery, state: FSMContext):
 
 
 # ================== МАГАЗИН ЗА $ + TELEGRAM STARS ==================
-@router.message(F.text == "💵 Магазин $")
-async def usd_shop_menu(message: Message):
-    u = db.get_user(message.from_user.id)
-    rows = [[k] for k in USD_SHOP.keys()] + [["⭐ Купить $ за Stars"], ["🏠 Главное меню"]]
-    await message.answer(
+def build_shop_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    u = db.get_user(user_id)
+    txt = (
         f"💵 <b>Магазин за доллары</b>\n"
         f"У тебя: <b>{u['usd']:,} $</b> | <b>{u['rub']:,} ₽</b>\n"
         f"⚡ Нач. стамина: <b>{u['starter_stamina']}/{u['max_starter_stamina']}</b> | "
-        f"🔋 Стамина работ: <b>{u['work_stamina']}/{u['max_work_stamina']}</b>",
-        reply_markup=kb(rows),
+        f"🔋 Стамина работ: <b>{u['work_stamina']}/{u['max_work_stamina']}</b>"
     )
+    rows: list[list[tuple[str, str]]] = [
+        [(label, f"usd_buy:{key}") for label, (key, _) in USD_SHOP.items()],
+        [("⭐ Купить $ за Stars", "nav_stars")],
+    ]
+    return txt, ikb(rows)
 
 
-@router.message(F.text.in_(USD_SHOP.keys()))
-async def usd_shop_buy(message: Message):
-    item_key, cost = USD_SHOP[message.text]
-    u = db.get_user(message.from_user.id)
+@router.message(F.text == "💵 Магазин $")
+async def shop_msg(message: Message, state: FSMContext):
+    await state.clear()
+    txt, markup = build_shop_view(message.from_user.id)
+    await message.answer(txt, reply_markup=markup)
+
+
+@router.callback_query(F.data == "nav_shop")
+async def shop_cb(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    txt, markup = build_shop_view(callback.from_user.id)
+    await callback.message.answer(txt, reply_markup=markup)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("usd_buy:"))
+async def usd_buy_cb(callback: CallbackQuery):
+    key = callback.data.split(":", 1)[1]
+    entry = next(((k, v) for k, v in USD_SHOP.items() if v[0] == key), None)
+    if not entry:
+        await callback.answer("Товар не найден", show_alert=True)
+        return
+    _, (_, cost) = entry
+    u = db.get_user(callback.from_user.id)
     if u["usd"] < cost:
-        await message.answer(f"❌ Нужно {cost} $, у тебя {u['usd']} $.", reply_markup=kb([["⭐ Купить $ за Stars"], ["🏠 Главное меню"]]))
+        await callback.answer(f"Нужно {cost} $, у тебя {u['usd']} $", show_alert=True)
         return
 
-    if item_key == "starter_energy":
+    if key == "starter_energy":
         new_st = min(u["max_starter_stamina"], u["starter_stamina"] + 50)
-        db.update_user(message.from_user.id, usd=u["usd"] - cost, starter_stamina=new_st)
+        db.update_user(callback.from_user.id, usd=u["usd"] - cost, starter_stamina=new_st)
         msg = f"⚡ Начальная стамина: <b>{new_st}/{u['max_starter_stamina']}</b>!"
-    elif item_key == "work_energy":
+    elif key == "work_energy":
         new_wk = min(u["max_work_stamina"], u["work_stamina"] + 50)
-        db.update_user(message.from_user.id, usd=u["usd"] - cost, work_stamina=new_wk)
+        db.update_user(callback.from_user.id, usd=u["usd"] - cost, work_stamina=new_wk)
         msg = f"🔋 Стамина работ: <b>{new_wk}/{u['max_work_stamina']}</b>!"
     else:
-        db.update_user(message.from_user.id, usd=u["usd"] - cost, rub=u["rub"] + 40000)
+        db.update_user(callback.from_user.id, usd=u["usd"] - cost, rub=u["rub"] + 40000)
         msg = "💵 Обмен выполнен: <b>+40 000 ₽</b>!"
 
-    await message.answer(f"✅ {msg}", reply_markup=kb([["💵 Магазин $", "🏠 Главное меню"]]))
+    await callback.message.answer(f"✅ {msg}", reply_markup=ikb([[("💵 Магазин $", "nav_shop")]]))
+    await callback.answer()
 
 
-@router.message(F.text == "⭐ Купить $ за Stars")
-async def stars_menu(message: Message):
-    rows = [[k] for k in STARS_PACKS.keys()] + [["💵 Магазин $", "🏠 Главное меню"]]
-    await message.answer("⭐ Выбери пакет долларов за Telegram Stars:", reply_markup=kb(rows))
+@router.callback_query(F.data == "nav_stars")
+async def stars_cb(callback: CallbackQuery):
+    rows = [[(label, f"stars_inv:{dollars}")] for label, (_, dollars) in STARS_PACKS.items()]
+    rows.append([("⬅️ В магазин $", "nav_shop")])
+    await callback.message.answer("⭐ Выбери пакет долларов за Telegram Stars:", reply_markup=ikb(rows))
+    await callback.answer()
 
 
-@router.message(F.text.in_(STARS_PACKS.keys()))
-async def stars_send_invoice(message: Message):
-    stars, dollars = STARS_PACKS[message.text]
-    await message.answer_invoice(
+@router.callback_query(F.data.startswith("stars_inv:"))
+async def stars_invoice_cb(callback: CallbackQuery):
+    dollars = int(callback.data.split(":", 1)[1])
+    pack = next(((stars, d) for _, (stars, d) in STARS_PACKS.items() if d == dollars), None)
+    if not pack:
+        await callback.answer("Пакет не найден", show_alert=True)
+        return
+    stars, _ = pack
+    await callback.message.answer_invoice(
         title=f"Пакет {dollars} $",
         description=f"Мгновенное зачисление {dollars} $ на игровой баланс",
         payload=f"usd_{dollars}",
@@ -1156,6 +1392,7 @@ async def stars_send_invoice(message: Message):
         currency="XTR",
         prices=[LabeledPrice(label=f"{dollars} $", amount=stars)],
     )
+    await callback.answer()
 
 
 @router.pre_checkout_query()
@@ -1169,59 +1406,106 @@ async def on_payment(message: Message):
     if payload.startswith("usd_"):
         dollars = int(payload.split("_")[1])
         db.add_balance(message.from_user.id, usd=dollars)
-        await message.answer(f"🎉 Оплата прошла! Начислено <b>+{dollars} $</b>.", reply_markup=main_menu_kb(message.from_user.id))
+        await message.answer(f"🎉 Оплата прошла! Начислено <b>+{dollars} $</b>.")
 
 
 # ================== ГАЙДЫ ==================
+GUIDES_TEXT = (
+    "📖 <b>Гайд по механикам</b>\n\n"
+    "• <b>Уровни (1–10):</b> растут за работы и крафт. При активной игре 10 уровень берется за неделю. "
+    "Каждая работа требует свой уровень.\n"
+    "• <b>Работы:</b> есть КД и две шкалы стамины (начальная — для начальных работ и добычи руды; "
+    "основная — для средних и профи).\n"
+    "• <b>Крафт:</b> стоит <b>10 руды</b>, создаёт предметы для инвентаря, использования или продажи на рынке.\n"
+    "• <b>Бизнесы:</b> вход через <b>Профиль</b>. Включают лимитированные карьер (завязан на работы), казино, банк и маркет.\n"
+    "• <b>Казино:</b> <b>Кости</b> (2–5 игроков) и <b>Блэкджек</b> (ход кнопкой или числом <code>1</code> / <code>2</code>)."
+)
+
+
 @router.message(F.text == "📖 Гайды")
-async def guides_menu(message: Message):
-    text = (
-        "📖 <b>Гайд по механикам</b>\n\n"
-        "• <b>Профиль:</b> вход в <b>Банк</b> (+3%/сут., ввод 5%, вывод 2%), <b>Бизнесы</b> и <b>Инвентарь</b>.\n"
-        "• <b>Работы и Крафт:</b> начальные работы тратят начальную стамину и дают руду; остальные работы тратят стамину работ. Крафт стоит <b>10 руды</b>.\n"
-        "• <b>Казино:</b> <b>Кости</b> (комнаты на 2–5 игроков) и <b>Блэкджек</b> (ход кнопкой или числом <code>1</code> / <code>2</code>)."
-    )
-    await message.answer(text, reply_markup=kb([["🏠 Главное меню"]]))
+async def guides_msg(message: Message, state: FSMContext):
+    await state.clear()
+    await message.answer(GUIDES_TEXT, reply_markup=ikb([[("👤 Профиль", "nav_profile"), ("💼 Работы", "nav_works")]]))
+
+
+@router.callback_query(F.data == "nav_guides")
+async def guides_cb(callback: CallbackQuery):
+    await callback.message.answer(GUIDES_TEXT, reply_markup=ikb([[("👤 Профиль", "nav_profile"), ("💼 Работы", "nav_works")]]))
+    await callback.answer()
 
 
 # ================== АДМИН-ПАНЕЛЬ ==================
+def build_admin_view() -> tuple[str, InlineKeyboardMarkup]:
+    users, total_rub, total_usd = db.get_stats()
+    txt = (
+        f"🛠 <b>Админ-панель</b>\n\n"
+        f"👥 Игроков: <b>{users}</b>\n"
+        f"💰 Рублей: <b>{total_rub:,} ₽</b>\n"
+        f"💵 Долларов: <b>{total_usd:,} $</b>"
+    )
+    markup = ikb(
+        [
+            [("+100 000 ₽", "adm:rub"), ("+100 $", "adm:usd"), ("+50 руды", "adm:ore")],
+            [("+1 500 XP", "adm:xp"), ("Фулл стамина", "adm:stam"), ("Сброс КД/таймеров", "adm:reset")],
+        ]
+    )
+    return txt, markup
+
+
 @router.message(Command("admin"))
 @router.message(F.text == "🛠 Админка")
-async def admin_menu(message: Message):
+async def admin_msg(message: Message, state: FSMContext):
     if message.from_user.id != ADMIN_ID:
         return
-    users, total_rub, total_usd = db.get_stats()
-    await message.answer(
-        f"🛠 <b>Админ-панель</b>\n\n👥 Игроков: <b>{users}</b>\n💰 Рублей: <b>{total_rub:,} ₽</b>\n💵 Долларов: <b>{total_usd:,} $</b>",
-        reply_markup=kb([["➕ 100 000 ₽", "➕ 100 $"], ["➕ 50 руды", "⚡ Фулл стамина"], ["🔄 Сброс таймеров", "🏠 Главное меню"]]),
-    )
+    await state.clear()
+    txt, markup = build_admin_view()
+    await message.answer(txt, reply_markup=markup)
 
 
-@router.message(F.text.in_({"➕ 100 000 ₽", "➕ 100 $", "➕ 50 руды", "⚡ Фулл стамина", "🔄 Сброс таймеров"}))
-async def admin_actions(message: Message):
-    if message.from_user.id != ADMIN_ID:
+@router.callback_query(F.data.startswith("adm:"))
+async def admin_cb(callback: CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Нет доступа", show_alert=True)
         return
-    u = db.get_user(message.from_user.id)
-    if message.text == "➕ 100 000 ₽":
-        db.add_balance(message.from_user.id, rub=100000)
+    act = callback.data.split(":", 1)[1]
+    u = db.get_user(callback.from_user.id)
+    if act == "rub":
+        db.add_balance(callback.from_user.id, rub=100000)
         msg = "Выдано +100 000 ₽"
-    elif message.text == "➕ 100 $":
-        db.add_balance(message.from_user.id, usd=100)
+    elif act == "usd":
+        db.add_balance(callback.from_user.id, usd=100)
         msg = "Выдано +100 $"
-    elif message.text == "➕ 50 руды":
-        db.add_resource(message.from_user.id, "ore", 50)
+    elif act == "ore":
+        db.add_resource(callback.from_user.id, "ore", 50)
         msg = "Выдано +50 руды"
-    elif message.text == "⚡ Фулл стамина":
+    elif act == "xp":
+        lvl, up = db.add_xp(callback.from_user.id, 1500)
+        msg = f"Начислено +1 500 XP (уровень: {lvl}{' — АП!' if up else ''})"
+    elif act == "stam":
         db.update_user(
-            message.from_user.id,
+            callback.from_user.id,
             starter_stamina=u["max_starter_stamina"],
             work_stamina=u["max_work_stamina"],
         )
         msg = "Обе шкалы стамины восстановлены"
     else:
-        db.update_user(message.from_user.id, last_daily_ts=0, last_nick_ts=0)
-        msg = "Таймеры бонуса и смены ника сброшены"
-    await message.answer(f"✅ {msg}", reply_markup=kb([["🛠 Админка", "🏠 Главное меню"]]))
+        with db.get_conn() as conn:
+            conn.execute("DELETE FROM job_cooldowns WHERE user_id = ?", (callback.from_user.id,))
+            conn.commit()
+        db.update_user(callback.from_user.id, last_daily_ts=0, last_nick_ts=0)
+        msg = "КД работ и таймеры сброшены"
+
+    await callback.message.answer(f"✅ {msg}", reply_markup=ikb([[("🛠 Админка", "adm_refresh")]]))
+    await callback.answer()
+
+
+@router.callback_query(F.data == "adm_refresh")
+async def admin_refresh_cb(callback: CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        return
+    txt, markup = build_admin_view()
+    await callback.message.answer(txt, reply_markup=markup)
+    await callback.answer()
 
 
 # ================== ВЕБ-СЕРВЕР + ЗАПУСК ==================
