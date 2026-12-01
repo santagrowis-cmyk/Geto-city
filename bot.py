@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 import random
 import time
 from typing import Dict, Optional
@@ -9,6 +10,7 @@ from aiogram.filters import CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiohttp import web
 
 import config
 import database as db
@@ -857,10 +859,27 @@ async def msg_casino_bet(message: Message, state: FSMContext) -> None:
     await _run_casino_round(message, message.from_user.id, game, bet)
 
 
+async def _health_handler(request: web.Request) -> web.Response:
+    return web.Response(text="OK")
+
+
+async def _start_web_server() -> None:
+    port = int(os.getenv("PORT", "10000"))
+    app = web.Application()
+    app.router.add_get("/", _health_handler)
+    app.router.add_get("/health", _health_handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+    logging.info("HTTP keep-alive server listening on port %s", port)
+
+
 async def main() -> None:
     if not config.BOT_TOKEN:
         raise RuntimeError("Не задан BOT_TOKEN в переменных окружения!")
     db.init_db()
+    await _start_web_server()
     bot = Bot(token=config.BOT_TOKEN)
     await dp.start_polling(bot)
 
