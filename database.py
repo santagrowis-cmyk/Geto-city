@@ -3,6 +3,36 @@ import time
 
 DB_PATH = "game_bot.db"
 STAMINA_REGEN_SEC = 120  # +1 стамина каждые 2 минуты
+MAX_LEVEL = 10
+
+# Пороги опыта для уровней 1..10 (рассчитаны на ап макс. уровня за ~1 неделю активной игры)
+LEVEL_XP_THRESHOLDS = {
+    1: 0,
+    2: 120,
+    3: 320,
+    4: 620,
+    5: 1050,
+    6: 1650,
+    7: 2450,
+    8: 3500,
+    9: 4850,
+    10: 6500,
+}
+
+
+def calc_level(xp: int) -> tuple[int, int, int]:
+    """Возвращает (текущий_уровень, xp_в_уровне, нужно_xp_до_следующего)."""
+    lvl = 1
+    for l_num in range(1, MAX_LEVEL + 1):
+        if xp >= LEVEL_XP_THRESHOLDS[l_num]:
+            lvl = l_num
+        else:
+            break
+    if lvl >= MAX_LEVEL:
+        return MAX_LEVEL, max(0, xp - LEVEL_XP_THRESHOLDS[MAX_LEVEL]), 0
+    cur_base = LEVEL_XP_THRESHOLDS[lvl]
+    next_base = LEVEL_XP_THRESHOLDS[lvl + 1]
+    return lvl, max(0, xp - cur_base), max(1, next_base - cur_base)
 
 
 def get_conn():
@@ -21,6 +51,7 @@ def init_db():
                 rub INTEGER DEFAULT 1000,
                 usd INTEGER DEFAULT 0,
                 bank INTEGER DEFAULT 0,
+                xp INTEGER DEFAULT 0,
                 starter_stamina INTEGER DEFAULT 100,
                 max_starter_stamina INTEGER DEFAULT 100,
                 work_stamina INTEGER DEFAULT 100,
@@ -30,6 +61,13 @@ def init_db():
                 last_daily_ts REAL DEFAULT 0,
                 daily_streak INTEGER DEFAULT 0,
                 last_nick_ts REAL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS job_cooldowns (
+                user_id INTEGER,
+                job_name TEXT,
+                next_ts REAL DEFAULT 0,
+                PRIMARY KEY (user_id, job_name)
             );
 
             CREATE TABLE IF NOT EXISTS resources (
@@ -89,6 +127,8 @@ def init_db():
         )
 
         u_cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+        if "xp" not in u_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN xp INTEGER DEFAULT 0")
         if "starter_stamina" not in u_cols:
             conn.execute("ALTER TABLE users ADD COLUMN starter_stamina INTEGER DEFAULT 100")
         if "max_starter_stamina" not in u_cols:
@@ -97,14 +137,6 @@ def init_db():
             conn.execute("ALTER TABLE users ADD COLUMN work_stamina INTEGER DEFAULT 100")
         if "max_work_stamina" not in u_cols:
             conn.execute("ALTER TABLE users ADD COLUMN max_work_stamina INTEGER DEFAULT 100")
-        if "stamina" in u_cols:
-            conn.execute(
-                """
-                UPDATE users
-                SET starter_stamina = COALESCE(stamina, starter_stamina),
-                    work_stamina = COALESCE(stamina, work_stamina)
-                """
-            )
 
         inv_cols = [r["name"] for r in conn.execute("PRAGMA table_info(inventory)").fetchall()]
         if "effect_type" not in inv_cols:
@@ -180,6 +212,10 @@ def get_user(user_id: int, default_name: str = "Игрок") -> dict:
             user["work_stamina"] = new_wk
             user["last_stamina_ts"] = new_ts
 
+        lvl, xp_in_lvl, xp_need = calc_level(int(user.get("xp") or 0))
+        user["level"] = lvl
+        user["xp_in_level"] = xp_in_lvl
+        user["xp_need"] = xp_need
         return user
 
 
@@ -198,6 +234,44 @@ def add_balance(user_id: int, rub: int = 0, usd: int = 0):
         conn.execute(
             "UPDATE users SET rub = rub + ?, usd = usd + ? WHERE user_id = ?",
             (rub, usd, user_id),
+        )
+        conn.commit()
+
+
+def add_xp(user_id: int, amount: int) -> tuple[int, bool]:
+    """Начисляет XP и возвращает (новый_уровень, произошёл_ли_ап)."""
+    if amount <= 0:
+        u = get_user(user_id)
+        return u["level"], False
+    old_u = get_user(user_id)
+    old_lvl = old_u["level"]
+    new_xp = int(old_u.get("xp") or 0) + amount
+    update_user(user_id, xp=new_xp)
+    new_u = get_user(user_id)
+    return new_u["level"], new_u["level"] > old_lvl
+
+
+def get_job_cd_left(user_id: int, job_name: str) -> int:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT next_ts FROM job_cooldowns WHERE user_id = ? AND job_name = ?",
+            (user_id, job_name),
+        ).fetchone()
+    if not row:
+        return 0
+    left = int((row["next_ts"] or 0) - time.time())
+    return max(0, left)
+
+
+def set_job_cd(user_id: int, job_name: str, seconds: int):
+    next_ts = time.time() + max(0, seconds)
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO job_cooldowns (user_id, job_name, next_ts) VALUES (?, ?, ?)
+            ON CONFLICT(user_id, job_name) DO UPDATE SET next_ts = excluded.next_ts
+            """,
+            (user_id, job_name, next_ts),
         )
         conn.commit()
 
@@ -229,7 +303,6 @@ def add_resource(user_id: int, res_key: str, delta: int) -> int:
 def spend_stamina(user_id: int, pool: str, amount: int) -> bool:
     user = get_user(user_id)
     field = "starter_stamina" if pool == "starter" else "work_stamina"
-    max_field = "max_starter_stamina" if pool == "starter" else "max_work_stamina"
     if user[field] < amount:
         return False
 
@@ -307,14 +380,14 @@ def use_item(user_id: int, item_id: int) -> tuple[bool, str]:
             conn.execute("DELETE FROM inventory WHERE id = ?", (item_id,))
             conn.execute("UPDATE users SET starter_stamina = ? WHERE user_id = ?", (new_st, user_id))
             conn.commit()
-            return True, f"Использовано <b>{name}</b>: начальная стамина теперь <b>{new_st}/{u['max_starter_stamina']}</b>."
+            return True, f"Использовано <b>{name}</b>: начальная стамина <b>{new_st}/{u['max_starter_stamina']}</b>."
 
         if eff_type == "work_stamina":
             new_wk = min(u["max_work_stamina"], u["work_stamina"] + eff_val)
             conn.execute("DELETE FROM inventory WHERE id = ?", (item_id,))
             conn.execute("UPDATE users SET work_stamina = ? WHERE user_id = ?", (new_wk, user_id))
             conn.commit()
-            return True, f"Использовано <b>{name}</b>: стамина остальных работ теперь <b>{new_wk}/{u['max_work_stamina']}</b>."
+            return True, f"Использовано <b>{name}</b>: стамина работ <b>{new_wk}/{u['max_work_stamina']}</b>."
 
         if eff_type == "rub_bonus":
             conn.execute("DELETE FROM inventory WHERE id = ?", (item_id,))
@@ -322,7 +395,7 @@ def use_item(user_id: int, item_id: int) -> tuple[bool, str]:
             conn.commit()
             return True, f"Активировано <b>{name}</b>: получено <b>+{eff_val:,} ₽</b>!"
 
-        return False, f"Предмет <b>{name}</b> не имеет активного эффекта — продай его через 🛒 Рынок."
+        return False, f"Предмет <b>{name}</b> без активного эффекта — продай его на рынке."
 
 
 def sell_item_npc(user_id: int, item_id: int) -> tuple[bool, int, str]:
