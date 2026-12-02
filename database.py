@@ -176,11 +176,12 @@ FOOD_ITEMS: Dict[str, Dict[str, Any]] = {
     "food_3": {"id": "food_3", "name": "Эликсир бодрости", "energy": 100, "price_usd": 35, "price_rub": 7000},
 }
 
+# Все 9 работ: 3 для новичков (rookie) и 6 основных (main)
 JOBS: Dict[str, Dict[str, Any]] = {
     "job_mine": {
         "id": "job_mine",
         "name": "Шахта",
-        "starter": True,
+        "tier": "rookie",
         "pay_rub": 2200,
         "success_chance": 85,
         "energy": 12,
@@ -190,7 +191,7 @@ JOBS: Dict[str, Dict[str, Any]] = {
     "job_factory": {
         "id": "job_factory",
         "name": "Завод",
-        "starter": True,
+        "tier": "rookie",
         "pay_rub": 2600,
         "success_chance": 85,
         "energy": 14,
@@ -200,7 +201,7 @@ JOBS: Dict[str, Dict[str, Any]] = {
     "job_farm": {
         "id": "job_farm",
         "name": "Ферма",
-        "starter": True,
+        "tier": "rookie",
         "pay_rub": 2000,
         "success_chance": 88,
         "energy": 10,
@@ -210,7 +211,7 @@ JOBS: Dict[str, Dict[str, Any]] = {
     "job_builder": {
         "id": "job_builder",
         "name": "Строитель",
-        "starter": False,
+        "tier": "main",
         "pay_rub": 5500,
         "success_chance": 78,
         "energy": 20,
@@ -220,7 +221,7 @@ JOBS: Dict[str, Dict[str, Any]] = {
     "job_trucker": {
         "id": "job_trucker",
         "name": "Дальнобойщик",
-        "starter": False,
+        "tier": "main",
         "pay_rub": 8500,
         "success_chance": 75,
         "energy": 25,
@@ -230,7 +231,7 @@ JOBS: Dict[str, Dict[str, Any]] = {
     "job_collector": {
         "id": "job_collector",
         "name": "Инкассатор",
-        "starter": False,
+        "tier": "main",
         "pay_rub": 12000,
         "success_chance": 70,
         "energy": 28,
@@ -240,7 +241,7 @@ JOBS: Dict[str, Dict[str, Any]] = {
     "job_mechanic": {
         "id": "job_mechanic",
         "name": "Автомеханик",
-        "starter": False,
+        "tier": "main",
         "pay_rub": 9500,
         "success_chance": 76,
         "energy": 22,
@@ -250,7 +251,7 @@ JOBS: Dict[str, Dict[str, Any]] = {
     "job_dealer": {
         "id": "job_dealer",
         "name": "Дилер",
-        "starter": False,
+        "tier": "main",
         "pay_rub": 16500,
         "success_chance": 65,
         "energy": 32,
@@ -260,7 +261,7 @@ JOBS: Dict[str, Dict[str, Any]] = {
     "job_hacker": {
         "id": "job_hacker",
         "name": "Хакер",
-        "starter": False,
+        "tier": "main",
         "pay_rub": 22000,
         "success_chance": 60,
         "energy": 35,
@@ -269,76 +270,122 @@ JOBS: Dict[str, Dict[str, Any]] = {
     },
 }
 
+# Лимитированные бизнесы:
+# - 6 под основные работы (прибыль в казну = % от заработка игроков на этой работе)
+# - Казино (% от ставок игроков в казино)
+# - Маркет (% от покупок/сделок игроков на рынке)
+# - Банк (% от пополнений вклада игроками)
+# Плюс обычные нелимитированные бизнесы.
 BUSINESSES: Dict[str, Dict[str, Any]] = {
-    "biz_mine_corp": {
-        "id": "biz_mine_corp",
-        "name": "Горнодобывающий синдикат",
-        "price_rub": 150000,
-        "income_rub_per_cycle": 14000,
+    "biz_work_builder": {
+        "id": "biz_work_builder",
+        "name": "Строительная корпорация",
+        "price_rub": 220000,
         "limited": True,
-        "limit": 30,
-        "linked_jobs": ["job_mine", "job_builder"],
-        "work_bonus_pct": 12,
+        "limit": 20,
+        "source_type": "job",
+        "linked_job": "job_builder",
+        "cut_pct": 10.0,
     },
-    "biz_cafe": {
-        "id": "biz_cafe",
-        "name": "Кофейня",
-        "price_rub": 120000,
-        "income_rub_per_cycle": 12000,
+    "biz_work_trucker": {
+        "id": "biz_work_trucker",
+        "name": "Транспортно-логистический холдинг",
+        "price_rub": 280000,
         "limited": True,
-        "limit": 50,
-        "linked_jobs": ["job_farm", "job_trucker"],
-        "work_bonus_pct": 10,
+        "limit": 20,
+        "source_type": "job",
+        "linked_job": "job_trucker",
+        "cut_pct": 9.0,
+    },
+    "biz_work_collector": {
+        "id": "biz_work_collector",
+        "name": "Служба бронеперевозок",
+        "price_rub": 360000,
+        "limited": True,
+        "limit": 15,
+        "source_type": "job",
+        "linked_job": "job_collector",
+        "cut_pct": 8.0,
+    },
+    "biz_work_mechanic": {
+        "id": "biz_work_mechanic",
+        "name": "Сеть техцентров и СТО",
+        "price_rub": 300000,
+        "limited": True,
+        "limit": 18,
+        "source_type": "job",
+        "linked_job": "job_mechanic",
+        "cut_pct": 9.5,
+    },
+    "biz_work_dealer": {
+        "id": "biz_work_dealer",
+        "name": "Торговый синдикат",
+        "price_rub": 450000,
+        "limited": True,
+        "limit": 12,
+        "source_type": "job",
+        "linked_job": "job_dealer",
+        "cut_pct": 7.5,
+    },
+    "biz_work_hacker": {
+        "id": "biz_work_hacker",
+        "name": "Кибер-синдикат",
+        "price_rub": 600000,
+        "limited": True,
+        "limit": 10,
+        "source_type": "job",
+        "linked_job": "job_hacker",
+        "cut_pct": 7.0,
+    },
+    "biz_casino": {
+        "id": "biz_casino",
+        "name": "Казино",
+        "price_rub": 750000,
+        "limited": True,
+        "limit": 8,
+        "source_type": "casino",
+        "linked_job": None,
+        "cut_pct": 6.0,
     },
     "biz_market": {
         "id": "biz_market",
         "name": "Маркет",
-        "price_rub": 250000,
-        "income_rub_per_cycle": 25000,
-        "limited": True,
-        "limit": 20,
-        "linked_jobs": ["job_dealer", "job_collector"],
-        "work_bonus_pct": 15,
-    },
-    "biz_auto_hub": {
-        "id": "biz_auto_hub",
-        "name": "Автотехцентр",
-        "price_rub": 380000,
-        "income_rub_per_cycle": 36000,
+        "price_rub": 400000,
         "limited": True,
         "limit": 15,
-        "linked_jobs": ["job_mechanic", "job_trucker"],
-        "work_bonus_pct": 18,
+        "source_type": "market",
+        "linked_job": None,
+        "cut_pct": 5.0,
     },
-    "biz_cyber_lab": {
-        "id": "biz_cyber_lab",
-        "name": "Кибер-лаборатория",
-        "price_rub": 650000,
-        "income_rub_per_cycle": 62000,
+    "biz_bank": {
+        "id": "biz_bank",
+        "name": "Банк",
+        "price_rub": 850000,
         "limited": True,
-        "limit": 10,
-        "linked_jobs": ["job_hacker", "job_collector"],
-        "work_bonus_pct": 22,
+        "limit": 6,
+        "source_type": "bank",
+        "linked_job": None,
+        "cut_pct": 4.0,
     },
     "biz_kiosk": {
         "id": "biz_kiosk",
         "name": "Ларёк у метро",
         "price_rub": 40000,
-        "income_rub_per_cycle": 3500,
         "limited": False,
         "limit": None,
-        "linked_jobs": [],
-        "work_bonus_pct": 0,
+        "source_type": None,
+        "linked_job": None,
+        "cut_pct": 0.0,
     },
     "biz_factory": {
         "id": "biz_factory",
         "name": "Частный завод",
         "price_rub": 500000,
-        "income_rub_per_cycle": 48000,
         "limited": False,
         "limit": None,
-        "linked_jobs": [],
-        "work_bonus_pct": 0,
+        "source_type": None,
+        "linked_job": None,
+        "cut_pct": 0.0,
     },
 }
 
@@ -499,8 +546,10 @@ class Database:
                     stars INTEGER NOT NULL DEFAULT 0,
                     bank_rub REAL NOT NULL DEFAULT 0.0,
                     last_deposit_ts REAL NOT NULL DEFAULT 0.0,
-                    energy INTEGER NOT NULL DEFAULT 100,
-                    max_energy INTEGER NOT NULL DEFAULT 100,
+                    rookie_energy INTEGER NOT NULL DEFAULT 100,
+                    rookie_max_energy INTEGER NOT NULL DEFAULT 100,
+                    main_energy INTEGER NOT NULL DEFAULT 100,
+                    main_max_energy INTEGER NOT NULL DEFAULT 100,
                     spent_energy INTEGER NOT NULL DEFAULT 0,
                     online_seconds INTEGER NOT NULL DEFAULT 0,
                     last_seen_ts REAL NOT NULL DEFAULT 0.0,
@@ -511,6 +560,11 @@ class Database:
                     houses_json TEXT NOT NULL DEFAULT '{}',
                     businesses_json TEXT NOT NULL DEFAULT '{}',
                     created_at REAL NOT NULL DEFAULT 0.0
+                );
+
+                CREATE TABLE IF NOT EXISTS biz_treasury (
+                    biz_id TEXT PRIMARY KEY,
+                    treasury_rub REAL NOT NULL DEFAULT 0.0
                 );
 
                 CREATE TABLE IF NOT EXISTS market_listings (
@@ -549,7 +603,114 @@ class Database:
                     status TEXT NOT NULL DEFAULT 'active'
                 );
             """)
+            for bid in BUSINESSES.keys():
+                await db.execute(
+                    "INSERT OR IGNORE INTO biz_treasury (biz_id, treasury_rub) VALUES (?, 0.0)",
+                    (bid,),
+                )
             await db.commit()
+
+    async def distribute_limited_biz_profit(
+        self,
+        source_type: str,
+        amount_rub: float,
+        job_id: Optional[str] = None,
+    ) -> None:
+        """
+        Начисляет процент от действий/заработка игроков в казну владельцев
+        соответствующих лимитированных бизнесов. Ничего не списывает у игрока.
+        """
+        if amount_rub <= 0:
+            return
+
+        matching_biz_ids: List[str] = []
+        for bid, b in BUSINESSES.items():
+            if not b.get("limited"):
+                continue
+            if b.get("source_type") != source_type:
+                continue
+            if source_type == "job" and b.get("linked_job") != job_id:
+                continue
+            matching_biz_ids.append(bid)
+
+        if not matching_biz_ids:
+            return
+
+        async with self._lock:
+            async with aiosqlite.connect(self.db_path) as db:
+                db.row_factory = aiosqlite.Row
+                cur = await db.execute("SELECT businesses_json FROM users")
+                rows = await cur.fetchall()
+
+                owners_count: Dict[str, int] = {bid: 0 for bid in matching_biz_ids}
+                for r in rows:
+                    bmap = json.loads(r["businesses_json"] or "{}")
+                    for bid in matching_biz_ids:
+                        owners_count[bid] += int(bmap.get(bid, 0))
+
+                for bid in matching_biz_ids:
+                    cnt = owners_count[bid]
+                    if cnt <= 0:
+                        continue
+                    cut_pct = float(BUSINESSES[bid].get("cut_pct", 0.0))
+                    total_cut = round(amount_rub * (cut_pct / 100.0), 2)
+                    per_unit = round(total_cut / cnt, 2)
+                    if per_unit > 0:
+                        await db.execute(
+                            "UPDATE biz_treasury SET treasury_rub = treasury_rub + ? WHERE biz_id = ?",
+                            (per_unit * cnt, bid),
+                        )
+                await db.commit()
+
+    async def get_biz_treasury(self, biz_id: str) -> float:
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cur = await db.execute("SELECT treasury_rub FROM biz_treasury WHERE biz_id = ?", (biz_id,))
+            row = await cur.fetchone()
+            return float(row["treasury_rub"]) if row else 0.0
+
+    async def claim_biz_treasury(self, user_id: int, biz_id: str) -> Tuple[bool, str]:
+        user = await self.get_user(user_id)
+        if not user:
+            return False, "Игрок не найден."
+        owned_qty = int(user["businesses"].get(biz_id, 0))
+        if owned_qty <= 0:
+            return False, "У вас нет этого бизнеса."
+
+        async with self._lock:
+            async with aiosqlite.connect(self.db_path) as db:
+                db.row_factory = aiosqlite.Row
+                cur = await db.execute("SELECT treasury_rub FROM biz_treasury WHERE biz_id = ?", (biz_id,))
+                row = await cur.fetchone()
+                avail = float(row["treasury_rub"]) if row else 0.0
+                if avail <= 0:
+                    return False, "В казне этого бизнеса пока пусто."
+
+                cur_u = await db.execute("SELECT businesses_json, rub FROM users WHERE user_id = ?", (user_id,))
+                u_row = await cur_u.fetchone()
+                bmap = json.loads(u_row["businesses_json"] or "{}")
+                my_qty = int(bmap.get(biz_id, 0))
+
+                total_owners = 0
+                cur_all = await db.execute("SELECT businesses_json FROM users")
+                for r in await cur_all.fetchall():
+                    m = json.loads(r["businesses_json"] or "{}")
+                    total_owners += int(m.get(biz_id, 0))
+
+                share = round(avail * (my_qty / max(1, total_owners)), 2)
+                if share <= 0:
+                    return False, "Недостаточно средств в казне для вывода."
+
+                await db.execute(
+                    "UPDATE biz_treasury SET treasury_rub = MAX(0.0, treasury_rub - ?) WHERE biz_id = ?",
+                    (share, biz_id),
+                )
+                await db.execute(
+                    "UPDATE users SET rub = rub + ? WHERE user_id = ?",
+                    (share, user_id),
+                )
+                await db.commit()
+        return True, f"Выведено из казны: <b>+{share:,.2f} ₽</b>!"
 
     async def ensure_user(self, user_id: int, username: str = "", full_name: str = "") -> Dict[str, Any]:
         now = time.time()
@@ -643,18 +804,6 @@ class Database:
                 bonus_pct += float(house["work_bonus_pct"]) * int(qty)
         return 1.0 + (bonus_pct / 100.0)
 
-    def calculate_limited_biz_work_bonus(self, user: Dict[str, Any], job_id: str) -> Tuple[float, bool]:
-        bonus_pct = 0.0
-        has_linked = False
-        for biz_id, qty in user.get("businesses", {}).items():
-            if int(qty) <= 0:
-                continue
-            biz = BUSINESSES.get(biz_id)
-            if biz and biz.get("limited") and job_id in biz.get("linked_jobs", []):
-                has_linked = True
-                bonus_pct += float(biz.get("work_bonus_pct", 0)) * int(qty)
-        return 1.0 + (bonus_pct / 100.0), has_linked
-
     def _item_boosts_for_job(self, item_id: str, job_id: str) -> Tuple[float, float]:
         if item_id in SHOP_CRAFT_ITEMS:
             it = SHOP_CRAFT_ITEMS[item_id]
@@ -710,8 +859,7 @@ class Database:
             rows = await cur.fetchall()
             for r in rows:
                 biz_map = json.loads(r["businesses_json"] or "{}")
-                if int(biz_map.get(biz_id, 0)) > 0:
-                    count += int(biz_map.get(biz_id, 0))
+                count += int(biz_map.get(biz_id, 0))
         return count
 
     async def get_all_users(self) -> List[Dict[str, Any]]:
@@ -768,7 +916,8 @@ class Database:
                 buyer = self._row_to_user(buyer_row)
 
                 fee_rate = 0.02 if buyer["has_pass"] else 0.05
-                total_cost = round(float(lot["price_rub"]) * (1.0 + fee_rate), 2)
+                base_price = float(lot["price_rub"])
+                total_cost = round(base_price * (1.0 + fee_rate), 2)
                 if float(buyer["rub"]) < total_cost:
                     return False, f"Недостаточно рублей (нужно {total_cost:,.0f} ₽ с учётом комиссии {fee_rate*100:.0f}%)."
 
@@ -781,10 +930,12 @@ class Database:
                 )
                 await db.execute(
                     "UPDATE users SET rub = rub + ? WHERE user_id = ?",
-                    (float(lot["price_rub"]), lot["seller_id"]),
+                    (base_price, lot["seller_id"]),
                 )
                 await db.execute("DELETE FROM market_listings WHERE listing_id = ?", (listing_id,))
                 await db.commit()
+
+        await self.distribute_limited_biz_profit("market", base_price)
         return True, f"Куплено: {lot['item_name']} x{lot['qty']}!"
 
     async def create_rental(self, owner_id: int, item_id: str, price_per_hour_rub: float, duration_hours: int) -> Tuple[bool, str]:
