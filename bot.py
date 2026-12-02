@@ -5,6 +5,7 @@ import time
 from typing import Dict, List, Optional
 
 import aiosqlite
+from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
@@ -1438,10 +1439,26 @@ async def msg_adm_give_other(message: Message, state: FSMContext) -> None:
     await message.answer(res, parse_mode="HTML")
 
 
+async def _health_handler(request: web.Request) -> web.Response:
+    return web.Response(text="OK")
+
+
+async def start_health_server() -> None:
+    port = int(os.getenv("PORT", "10000"))
+    app = web.Application()
+    app.router.add_get("/", _health_handler)
+    app.router.add_get("/health", _health_handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+
+
 async def main() -> None:
     if not BOT_TOKEN:
         raise RuntimeError("Не задана переменная окружения BOT_TOKEN!")
     await db.init()
+    await start_health_server()
     bot = Bot(token=BOT_TOKEN)
     await dp.start_polling(bot)
 
