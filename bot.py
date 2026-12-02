@@ -21,7 +21,6 @@ from aiogram.types import (
 )
 
 from database import (
-    AUCTION_BID_WINDOW_SEC,
     AUCTION_OUTBID_WINDOW_SEC,
     BUSINESSES,
     CARS,
@@ -52,8 +51,17 @@ from database import (
 )
 
 BOT_TOKEN = (os.getenv("BOT_TOKEN") or "").strip()
-ADMIN_IDS = {8850597544} | {
-    int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip().isdigit() and int(x) == 8850597544
+ADMIN_USER_ID = 8850597544
+ADMIN_IDS = {ADMIN_USER_ID}
+
+MAX_BIZ_UPGRADE_LEVEL = 5
+
+# Переход: текущий_уровень -> (шанс_успеха_в_процентах, множитель_от_цены_бизнеса)
+BIZ_UPGRADE_RULES: Dict[int, tuple[float, float]] = {
+    1: (80.0, 0.5),
+    2: (60.0, 1.0),
+    3: (40.0, 1.8),
+    4: (20.0, 3.0),
 }
 
 db = Database()
@@ -76,7 +84,7 @@ ACTIVE_BJ: Dict[int, Dict[str, object]] = {}
 
 
 def is_admin(user_id: Optional[int]) -> bool:
-    return user_id == 8850597544
+    return user_id == ADMIN_USER_ID
 
 
 def main_reply_kb(user_id: Optional[int] = None) -> ReplyKeyboardMarkup:
@@ -132,6 +140,49 @@ def format_duration(seconds: float) -> str:
     return f"{s}с"
 
 
+def get_biz_levels_map(user: dict) -> Dict[str, int]:
+    raw = user.get("biz_levels")
+    if isinstance(raw, dict):
+        return {str(k): max(1, min(MAX_BIZ_UPGRADE_LEVEL, int(v))) for k, v in raw.items()}
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return {str(k): max(1, min(MAX_BIZ_UPGRADE_LEVEL, int(v))) for k, v in parsed.items()}
+        except Exception:
+            pass
+    return {}
+
+
+def get_biz_level(user: dict, bid: str) -> int:
+    levels = get_biz_levels_map(user)
+    return int(levels.get(bid, 1))
+
+
+def get_biz_upgrade_params(bid: str, current_level: int) -> Optional[tuple[float, float]]:
+    rule = BIZ_UPGRADE_RULES.get(current_level)
+    if not rule:
+        return None
+    chance_pct, price_mult = rule
+    base_price = float(BUSINESSES.get(bid, {}).get("price_rub", 100_000))
+    cost = round(base_price * price_mult, 2)
+    return chance_pct, cost
+
+
+def calc_biz_income_bonus_pct(level: int) -> int:
+    return max(0, (level - 1) * 15)
+
+
+def calc_extra_biz_rating(user: dict) -> int:
+    biz_map = user.get("businesses") or {}
+    total_bonus = 0
+    for bid, cnt in biz_map.items():
+        if int(cnt) > 0:
+            lvl = get_biz_level(user, bid)
+            total_bonus += max(0, lvl - 1) * 10 * int(cnt)
+    return total_bonus
+
+
 def calc_rarity_chances(has_pass: bool) -> Dict[str, float]:
     from database import RARITY_BASE_WEIGHTS, RARITY_PASS_WEIGHT_DELTA
 
@@ -167,7 +218,7 @@ def roll_craft_outcome(has_pass: bool) -> Optional[str]:
 
 
 def build_profile_text_and_kb(user: dict) -> tuple[str, InlineKeyboardMarkup]:
-    rating = db.calculate_rating(user)
+    rating = db.calculate_rating(user) + calc_extra_biz_rating(user)
     lvl = int(user["level"])
     xp = int(user["xp"])
     next_xp = LEVEL_XP_THRESHOLDS.get(min(MAX_LEVEL, lvl + 1), LEVEL_XP_THRESHOLDS[MAX_LEVEL])
@@ -389,6 +440,7 @@ def _jobs_list_kb(tier: str, user_level: int) -> InlineKeyboardMarkup:
                 )
             ])
     rows.append([InlineKeyboardButton(text="⬅️ Назад к категориям", callback_data="jobs:root")])
+    rows.append([InlineKeyboardButton(text="🏠 В главное меню", callback_data="jobs:close")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -555,7 +607,7 @@ async def cb_job_repeat(cb: CallbackQuery) -> None:
     await _start_job_flow(cb, jid)
 
 
-# ================= КРАФТ (УВЕЛИЧЕННЫЕ КНОПКИ) =================
+# ================= КРАФТ =================
 
 def build_craft_menu_text_and_kb(user: dict) -> tuple[str, InlineKeyboardMarkup]:
     chances = calc_rarity_chances(bool(user["has_pass"]))
@@ -683,7 +735,7 @@ async def cb_craft_roll(cb: CallbackQuery) -> None:
     await send_fast(cb, text, kb)
 
 
-# ================= КАЗИНО (УВЕЛИЧЕННЫЕ КНОПКИ) =================
+# ================= КАЗИНО =================
 
 def card_value(rank: str) -> int:
     if rank in ("J", "Q", "K"):
@@ -1151,10 +1203,10 @@ async def cb_car_class(cb: CallbackQuery) -> None:
         lines.append(f"• <b>{c['name']}</b> — <b>{c['price_rub']:,} ₽</b> (+{c['rating']}⭐){mark}")
         if c["id"] not in owned_cars:
             rows.append([InlineKeyboardButton(text=f"🚗 {c['name']} ({c['price_rub']:,}₽)", callback_data=f"buy_car:{c['id']}")])
-    rows.append([InlineKeyboardButton(text="Низкий класс", callback_data="car_cls:low")])
-    rows.append([InlineKeyboardButton(text="Средний класс", callback_data="car_cls:mid")])
-    rows.append([InlineKeyboardButton(text="Премиум-класс", callback_data="car_cls:prem")])
-    rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="shop:rub")])
+    rows.append([InlineKeyboardButton(text="🚙 Низкий класс", callback_data="car_cls:low")])
+    rows.append([InlineKeyboardButton(text="🚘 Средний класс", callback_data="car_cls:mid")])
+    rows.append([InlineKeyboardButton(text="🏎 Премиум-класс", callback_data="car_cls:prem")])
+    rows.append([InlineKeyboardButton(text="⬅️ Назад в магазин за рубли", callback_data="shop:rub")])
     await send_fast(cb, "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows))
 
 
@@ -1228,7 +1280,7 @@ async def cb_houses_owned(cb: CallbackQuery) -> None:
     await send_fast(cb, text, InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="👤 Профиль", callback_data="nav:profile")]]))
 
 
-# ================= РЫНОК, СКУПЩИК И АРЕНДА (УВЕЛИЧЕННЫЕ КНОПКИ) =================
+# ================= РЫНОК, СКУПЩИК И АРЕНДА =================
 
 def market_hub_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -1409,16 +1461,58 @@ async def msg_rent_create(message: Message, state: FSMContext) -> None:
     await message.answer(msg)
 
 
-# ================= БИЗНЕСЫ (УВЕЛИЧЕННЫЕ КНОПКИ) =================
+# ================= БИЗНЕСЫ + УЛУЧШЕНИЕ БИЗНЕСОВ =================
 
-@dp.message(F.text == "🏢 Бизнесы")
-async def menu_biz(message: Message, state: FSMContext) -> None:
-    await state.clear()
-    await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
-    user = await db.get_user(message.from_user.id)
-
+async def _build_biz_upgrade_screen(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    user = await db.get_user(user_id)
+    biz_map = user.get("businesses") or {}
     lines = [
-        f"🏢 <b>Бизнесы</b> | Баланс: <b>{user['rub']:,.2f} ₽</b>",
+        f"⬆️ <b>Улучшение бизнесов</b> | Баланс: <b>{float(user['rub']):,.2f} ₽</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "Старт с <b>1 ур.</b>, макс. <b>5 ур.</b> Каждый уровень выше 1-го даёт <b>+15%</b> к выхлопу/казне и <b>+10</b> рейтинга.",
+        "Шансы прокачки: 1→2: <b>80%</b> · 2→3: <b>60%</b> · 3→4: <b>40%</b> · 4→5: <b>20%</b>.\n",
+    ]
+    rows: List[List[InlineKeyboardButton]] = []
+    has_owned = False
+
+    for bid, cnt in biz_map.items():
+        if int(cnt) <= 0:
+            continue
+        b = BUSINESSES.get(bid)
+        if not b:
+            continue
+        has_owned = True
+        cur_lvl = get_biz_level(user, bid)
+        bonus_pct = calc_biz_income_bonus_pct(cur_lvl)
+        if cur_lvl >= MAX_BIZ_UPGRADE_LEVEL:
+            lines.append(f"{b['emoji']} <b>{b['name']}</b> — <b>МАКС ({MAX_BIZ_UPGRADE_LEVEL} ур.)</b> · бонус <b>+{bonus_pct}%</b>")
+        else:
+            params = get_biz_upgrade_params(bid, cur_lvl)
+            if params:
+                chance_pct, cost = params
+                lines.append(
+                    f"{b['emoji']} <b>{b['name']}</b> — <b>{cur_lvl} ур.</b> (+{bonus_pct}%) → "
+                    f"<b>{cur_lvl + 1} ур.</b>: <b>{cost:,.0f} ₽</b> · шанс <b>{chance_pct:g}%</b>"
+                )
+                rows.append([
+                    InlineKeyboardButton(
+                        text=f"⬆️ {b['name']} ({cur_lvl}→{cur_lvl + 1} ур. | {cost:,.0f}₽ | {chance_pct:g}%)",
+                        callback_data=f"biz:upg:{bid}",
+                    )
+                ])
+
+    if not has_owned:
+        lines.append("У вас пока нет бизнесов для улучшения.")
+
+    rows.append([InlineKeyboardButton(text="🏢 Мои бизнесы", callback_data="nav:biz_owned")])
+    rows.append([InlineKeyboardButton(text="⬅️ В раздел бизнесов", callback_data="biz:menu_back")])
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def _build_biz_store_screen(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
+    user = await db.get_user(user_id)
+    lines = [
+        f"🏢 <b>Бизнесы</b> | Баланс: <b>{float(user['rub']):,.2f} ₽</b>",
         "━━━━━━━━━━━━━━━━━━━━",
         "<i>Лимитированные бизнесы разыгрываются на аукционе.</i>\n",
     ]
@@ -1428,10 +1522,82 @@ async def menu_biz(message: Message, state: FSMContext) -> None:
         lines.append(f"{b['emoji']} <b>{b['name']}</b> — <b>{b['price_rub']:,} ₽</b>")
         rows.append([InlineKeyboardButton(text=f"{b['emoji']} Купить {b['name']} ({b['price_rub']:,}₽)", callback_data=f"biz:buy:{bid}")])
 
+    rows.append([InlineKeyboardButton(text="⬆️ Улучшить бизнесы", callback_data="biz:upgrade_menu")])
     rows.append([InlineKeyboardButton(text="💰 Казна лимит-бизнесов", callback_data="biz:claim_menu")])
     rows.append([InlineKeyboardButton(text="🏛 Перейти на аукцион", callback_data="auc:open_menu")])
     rows.append([InlineKeyboardButton(text="🏠 В главное меню", callback_data="jobs:close")])
-    await send_fast(message, "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows))
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@dp.message(F.text == "🏢 Бизнесы")
+async def menu_biz(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
+    text, kb = await _build_biz_store_screen(message.from_user.id)
+    await send_fast(message, text, kb)
+
+
+@dp.callback_query(F.data == "biz:menu_back")
+async def cb_biz_menu_back(cb: CallbackQuery) -> None:
+    text, kb = await _build_biz_store_screen(cb.from_user.id)
+    await send_fast(cb, text, kb)
+
+
+@dp.callback_query(F.data == "biz:upgrade_menu")
+async def cb_biz_upgrade_menu(cb: CallbackQuery) -> None:
+    text, kb = await _build_biz_upgrade_screen(cb.from_user.id)
+    await send_fast(cb, text, kb)
+
+
+@dp.callback_query(F.data.startswith("biz:upg:"))
+async def cb_biz_upgrade(cb: CallbackQuery) -> None:
+    bid = cb.data.split(":", 2)[2]
+    b = BUSINESSES.get(bid)
+    user = await db.get_user(cb.from_user.id)
+    biz_map = dict(user.get("businesses") or {})
+    if not b or int(biz_map.get(bid, 0)) <= 0:
+        await send_fast(cb, "❌ У вас нет этого бизнеса.", InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="biz:upgrade_menu")]]))
+        return
+
+    cur_lvl = get_biz_level(user, bid)
+    if cur_lvl >= MAX_BIZ_UPGRADE_LEVEL:
+        await send_fast(cb, f"✅ Бизнес <b>{b['name']}</b> уже на максимальном {MAX_BIZ_UPGRADE_LEVEL} уровне!", InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="biz:upgrade_menu")]]))
+        return
+
+    params = get_biz_upgrade_params(bid, cur_lvl)
+    if not params:
+        return
+    chance_pct, cost = params
+    bal = float(user["rub"])
+    if bal < cost:
+        await send_fast(
+            cb,
+            f"❌ Недостаточно рублей (нужно <b>{cost:,.0f} ₽</b>, у вас <b>{bal:,.0f} ₽</b>).",
+            InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="biz:upgrade_menu")]]),
+        )
+        return
+
+    new_bal = round(bal - cost, 2)
+    success = random.uniform(0.0, 100.0) < chance_pct
+
+    if success:
+        new_lvl = cur_lvl + 1
+        levels_map = get_biz_levels_map(user)
+        levels_map[bid] = new_lvl
+        await db.save_user_fields(cb.from_user.id, {"rub": new_bal, "biz_levels": levels_map})
+        outcome_header = (
+            f"🎉 <b>Успех!</b> {b['emoji']} <b>{b['name']}</b> прокачан на <b>{new_lvl} уровень</b> "
+            f"(шанс был {chance_pct:g}%, бонус к выхлопу: <b>+{calc_biz_income_bonus_pct(new_lvl)}%</b>, +10 рейтинга)."
+        )
+    else:
+        await db.save_user_fields(cb.from_user.id, {"rub": new_bal})
+        outcome_header = (
+            f"💥 <b>Неудача!</b> Прокачка {b['emoji']} <b>{b['name']}</b> на {cur_lvl + 1} ур. сорвалась "
+            f"(шанс был {chance_pct:g}%). Потрачено <b>{cost:,.0f} ₽</b>, уровень остался <b>{cur_lvl}</b>."
+        )
+
+    screen_text, kb = await _build_biz_upgrade_screen(cb.from_user.id)
+    await send_fast(cb, f"{outcome_header}\n\n{screen_text}", kb)
 
 
 @dp.callback_query(F.data.startswith("biz:buy:"))
@@ -1439,7 +1605,14 @@ async def cb_biz_buy(cb: CallbackQuery) -> None:
     bid = cb.data.split(":", 2)[2]
     await db.ensure_user(cb.from_user.id, cb.from_user.username or "", cb.from_user.full_name or "Игрок")
     ok, msg = await db.buy_storefront_business(cb.from_user.id, bid)
+    if ok:
+        user = await db.get_user(cb.from_user.id)
+        levels_map = get_biz_levels_map(user)
+        levels_map.setdefault(bid, 1)
+        await db.save_user_fields(cb.from_user.id, {"biz_levels": levels_map})
+
     kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="⬆️ Улучшить бизнесы", callback_data="biz:upgrade_menu")],
         [InlineKeyboardButton(text="🏢 Мои бизнесы", callback_data="nav:biz_owned")],
         [InlineKeyboardButton(text="👤 В профиль", callback_data="nav:profile")],
     ])
@@ -1460,10 +1633,13 @@ async def cb_biz_claim_menu(cb: CallbackQuery) -> None:
         if b and b.get("limited"):
             has_any = True
             tr = await db.get_biz_treasury(bid)
-            lines.append(f"{b['emoji']} <b>{b['name']}</b>: в казне <b>{tr:,.2f} ₽</b>")
+            lvl = get_biz_level(user, bid)
+            boost = calc_biz_income_bonus_pct(lvl)
+            lines.append(f"{b['emoji']} <b>{b['name']}</b> ({lvl} ур., +{boost}%): в казне <b>{tr:,.2f} ₽</b>")
             rows.append([InlineKeyboardButton(text=f"💰 Забрать казну: {b['name']}", callback_data=f"biz:claim:{bid}")])
     if not has_any:
         lines.append("У вас пока нет лимитированных бизнесов.")
+    rows.append([InlineKeyboardButton(text="⬆️ Улучшить бизнесы", callback_data="biz:upgrade_menu")])
     rows.append([InlineKeyboardButton(text="🏢 Мои бизнесы", callback_data="nav:biz_owned")])
     await send_fast(cb, "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows))
 
@@ -1471,7 +1647,18 @@ async def cb_biz_claim_menu(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("biz:claim:"))
 async def cb_biz_claim(cb: CallbackQuery) -> None:
     bid = cb.data.split(":", 2)[2]
+    user = await db.get_user(cb.from_user.id)
+    lvl = get_biz_level(user, bid)
+    boost = calc_biz_income_bonus_pct(lvl)
+    base_tr = await db.get_biz_treasury(bid)
+
     ok, msg = await db.claim_biz_treasury(cb.from_user.id, bid)
+    if ok and boost > 0 and base_tr > 0:
+        extra_bonus = round(base_tr * (boost / 100.0), 2)
+        fresh_user = await db.get_user(cb.from_user.id)
+        await db.save_user_fields(cb.from_user.id, {"rub": round(float(fresh_user["rub"]) + extra_bonus, 2)})
+        msg += f"\n⬆️ Надбавка за {lvl} ур. бизнеса (+{boost}%): <b>+{extra_bonus:,.2f} ₽</b>!"
+
     await send_fast(cb, msg, InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ К казне", callback_data="biz:claim_menu")]]))
 
 
@@ -1486,16 +1673,21 @@ async def cb_biz_owned(cb: CallbackQuery) -> None:
         for bid, cnt in biz_map.items():
             b = BUSINESSES.get(bid)
             if b and cnt > 0:
+                lvl = get_biz_level(user, bid)
+                boost = calc_biz_income_bonus_pct(lvl)
                 if b.get("limited"):
                     tr = await db.get_biz_treasury(bid)
-                    lines.append(f"{b['emoji']} <b>{b['name']}</b> [<code>{bid}</code>] x{cnt} · Казна: <b>{tr:,.0f} ₽</b>")
+                    lines.append(
+                        f"{b['emoji']} <b>{b['name']}</b> [<code>{bid}</code>] x{cnt} · <b>{lvl} ур.</b> (+{boost}%) · Казна: <b>{tr:,.0f} ₽</b>"
+                    )
                 else:
-                    lines.append(f"{b['emoji']} <b>{b['name']}</b> [<code>{bid}</code>] x{cnt}")
+                    lines.append(f"{b['emoji']} <b>{b['name']}</b> [<code>{bid}</code>] x{cnt} · <b>{lvl} ур.</b> (+{boost}%)")
         text = "\n".join(lines)
     await send_fast(
         cb,
         text,
         InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="⬆️ Улучшить бизнесы", callback_data="biz:upgrade_menu")],
             [InlineKeyboardButton(text="💰 Казна лимит-бизнесов", callback_data="biz:claim_menu")],
             [InlineKeyboardButton(text="🏛 Аукцион", callback_data="auc:open_menu")],
         ]),
@@ -1663,7 +1855,7 @@ async def msg_auc_create(message: Message, state: FSMContext) -> None:
     await message.answer(msg, parse_mode="HTML")
 
 
-# ================= РЕЙТИНГИ (УВЕЛИЧЕННЫЕ КНОПКИ) =================
+# ================= РЕЙТИНГИ =================
 
 def ratings_menu_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -1678,8 +1870,8 @@ async def build_single_rating_text(kind: str, viewer_id: int) -> str:
     users = await db.get_all_users()
     if kind == "rating":
         title = "🏅 <b>Рейтинг по очкам</b> (ТОП-10)"
-        ordered = sorted(users, key=lambda x: db.calculate_rating(x), reverse=True)
-        get_val = lambda u: f"{db.calculate_rating(u)}"
+        ordered = sorted(users, key=lambda x: db.calculate_rating(x) + calc_extra_biz_rating(x), reverse=True)
+        get_val = lambda u: f"{db.calculate_rating(u) + calc_extra_biz_rating(u)}"
     elif kind == "energy":
         title = "⚡ <b>Рейтинг по потраченной энергии</b> (ТОП-10)"
         ordered = sorted(users, key=lambda x: int(x.get("spent_energy", 0)), reverse=True)
@@ -1724,6 +1916,7 @@ async def cb_top_category(cb: CallbackQuery) -> None:
         [InlineKeyboardButton(text="⚡ Рейтинг по энергии", callback_data="top:energy")],
         [InlineKeyboardButton(text="⏱ Рейтинг по онлайну", callback_data="top:online")],
         [InlineKeyboardButton(text="⬅️ К выбору рейтинга", callback_data="top:menu")],
+        [InlineKeyboardButton(text="🏠 В главное меню", callback_data="jobs:close")],
     ])
     await send_fast(cb, text, kb)
 
@@ -1801,6 +1994,7 @@ def _build_guide_pages() -> List[str]:
         "━━━━━━━━━━━━━━━━━━━━\n"
         "🏢 <b>Обычные бизнесы (покупка напрямую):</b>\n"
         + "\n".join(store_lines) + "\n\n"
+        "⬆️ <b>Улучшение бизнесов:</b> 1–5 ур., шансы 80/60/40/20%, +15% к выхлопу/казне и +10 рейтинга за уровень выше 1-го.\n\n"
         "🏛 <b>Аукцион:</b> стартовые лимит-бизнесы стоят на аукционе с минимальной ставкой (Банк — 800 000 ₽, Казино — 1 500 000 ₽ и др.). При выставлении владелец задаёт минимальную ставку; старт через <b>24 часа</b>, окно приёма ставок — <b>30 минут</b>. Если за 30 минут никто не поставил минимальную ставку — бизнес возвращается владельцу и его можно сразу выставить снова. После ставки включается таймер <b>2 минуты</b> на перебив.\n\n"
         "🎰 <b>Казино:</b> Блэкджек (ставки 10/30/50%, 2 карты, у дилера открыта 1 карта, 21 = победа) и Кости онлайн (до 5 живых игроков, досрочный старт).\n\n"
         "💲 <b>Магазин за $ и Рынок:</b> Шаурма «Бомба» (5$), Стейк Прайм (8$), Эликсир бодрости (15$), Набор мастера (25$), Профи-комплект (60$)."
@@ -1960,7 +2154,9 @@ async def apply_admin_grant(target_user_id: int, parts: List[str]) -> str:
             biz[bid] = min(int(bcfg.get("max_per_user") or 1), int(biz.get(bid, 0)) + qty)
         else:
             biz[bid] = int(biz.get(bid, 0)) + qty
-        await db.save_user_fields(target_user_id, {"businesses": biz})
+        levels_map = get_biz_levels_map(user)
+        levels_map.setdefault(bid, 1)
+        await db.save_user_fields(target_user_id, {"businesses": biz, "biz_levels": levels_map})
         return f"✅ Выдан бизнес <code>{bid}</code>."
 
     return "❌ Неверный формат."
