@@ -7,6 +7,7 @@ from typing import Dict, List, Optional
 
 from aiohttp import web
 from aiogram import Bot, Dispatcher, F
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -180,13 +181,28 @@ async def send_fast(
             await target.answer(show_alert=alert)
         except Exception:
             pass
-        if delete_prev_inline and target.message:
+
+        msg = target.message
+        if msg is None:
+            return
+
+        if delete_prev_inline:
             try:
-                await target.message.delete()
+                await msg.edit_text(text=text, reply_markup=reply_markup, parse_mode="HTML")
+                return
+            except TelegramBadRequest as e:
+                err_low = str(e).lower()
+                if "message is not modified" in err_low:
+                    if reply_markup is not None:
+                        try:
+                            await msg.edit_reply_markup(reply_markup=reply_markup)
+                        except TelegramBadRequest:
+                            pass
+                    return
             except Exception:
                 pass
-        if target.message:
-            await target.message.answer(text=text, reply_markup=reply_markup, parse_mode="HTML")
+
+        await msg.answer(text=text, reply_markup=reply_markup, parse_mode="HTML")
     else:
         await target.answer(text=text, reply_markup=reply_markup, parse_mode="HTML")
 
@@ -834,20 +850,13 @@ async def _start_job_flow(cb: CallbackQuery, jid: str) -> None:
         await send_fast(cb, err_msg, alert=True, delete_prev_inline=False)
         return
 
-    try:
-        await cb.answer()
-        if cb.message:
-            await cb.message.delete()
-    except Exception:
-        pass
-
     dur = float(job["duration_sec"])
-    if cb.message:
-        await cb.message.answer(
-            f"{job['emoji']} Вы начали: «<b>{job['action_label']}</b>» ({job['name']}).\n"
-            f"Ожидание: <b>{int(dur)} сек.</b>",
-            parse_mode="HTML",
-        )
+    await send_fast(
+        cb,
+        f"{job['emoji']} Вы начали: «<b>{job['action_label']}</b>» ({job['name']}).\n"
+        f"Ожидание: <b>{int(dur)} сек.</b>",
+        reply_markup=None,
+    )
     asyncio.create_task(_run_job_background(cb.bot, cb.from_user.id, jid, dur))
 
 
