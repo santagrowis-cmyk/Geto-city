@@ -35,7 +35,7 @@ from database import (
     get_all_items_catalog,
 )
 
-BOT_TOKEN = os.getenv("BOT_TOKEN", "9178367096:AAGj8gg1FK6V8ImDEg-I8rNv_im89PyteQo")
+BOT_TOKEN = os.getenv("BOT_TOKEN", "9178367096:AAGYOf4PUL2I4kStHwE7wFks4AEALIPnLVw")
 ADMIN_IDS = {8850597544} | {
     int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip().isdigit()
 }
@@ -47,16 +47,15 @@ dp = Dispatcher()
 class GameStates(StatesGroup):
     bank_deposit = State()
     bank_withdraw = State()
-    market_sell_input = State()       # формат: item_id qty price_rub
-    rental_create_input = State()     # формат: item_id price_per_hour hours
-    auction_create_input = State()    # формат: biz_id RUB|USD start_price [hours]
-    auction_bid_input = State()       # формат: auction_id bid_amount
-    admin_give_self = State()         # формат: mode amount_or_item_id qty
-    admin_give_other = State()        # формат: user_id mode amount_or_item_id qty
+    market_sell_input = State()
+    rental_create_input = State()
+    auction_create_input = State()
+    auction_bid_input = State()
+    admin_give_self = State()
+    admin_give_other = State()
 
 
 def main_reply_kb() -> ReplyKeyboardMarkup:
-    """Нижняя текстовая клавиатура — не затрагивается при навигации инлайн-кнопками."""
     return ReplyKeyboardMarkup(
         keyboard=[
             [KeyboardButton(text="👤 Профиль"), KeyboardButton(text="💼 Работы"), KeyboardButton(text="🔨 Крафт")],
@@ -74,9 +73,6 @@ async def send_inline_screen(
     reply_markup: Optional[InlineKeyboardMarkup] = None,
     delete_prev: bool = True,
 ) -> None:
-    """
-    При нажатии на инлайн-кнопку: присылает новое сообщение и удаляет прошлое сообщение с инлайн-кнопками.
-    """
     if isinstance(message_or_cb, CallbackQuery):
         cb = message_or_cb
         chat_id = cb.message.chat.id
@@ -148,8 +144,6 @@ def build_profile_text_and_kb(user: dict) -> tuple[str, InlineKeyboardMarkup]:
     return text, kb
 
 
-# ==================== СТАРТ И НИЖНЕЕ МЕНЮ ====================
-
 @dp.message(Command("start"))
 async def cmd_start(message: Message, state: FSMContext) -> None:
     await state.clear()
@@ -177,8 +171,6 @@ async def menu_profile(message: Message, state: FSMContext) -> None:
     text, kb = build_profile_text_and_kb(user)
     await send_inline_screen(message, text, kb, delete_prev=False)
 
-
-# ==================== БАНК ====================
 
 async def show_bank_screen(target: Message | CallbackQuery, user_id: int) -> None:
     periods, added = await db.accrue_bank_interest(user_id)
@@ -312,8 +304,6 @@ async def msg_bank_withdraw(message: Message, state: FSMContext) -> None:
     await show_bank_screen(message, message.from_user.id)
 
 
-# ==================== РАБОТЫ (КД ПРИ НЕУДАЧЕ ОБЯЗАТЕЛЕН) ====================
-
 @dp.message(F.text == "💼 Работы")
 async def menu_jobs(message: Message, state: FSMContext) -> None:
     await state.clear()
@@ -435,8 +425,6 @@ async def cb_work_back(cb: CallbackQuery) -> None:
     await send_inline_screen(cb, "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows))
 
 
-# ==================== КРАФТ ====================
-
 @dp.message(F.text == "🔨 Крафт")
 async def menu_craft(message: Message, state: FSMContext) -> None:
     await state.clear()
@@ -511,8 +499,6 @@ async def cb_nav_craft(cb: CallbackQuery) -> None:
         rows.append([InlineKeyboardButton(text=f"Скрафтить: {item['name']} ({chance}%)", callback_data=f"craft:do:{item_id}")])
     await send_inline_screen(cb, "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows))
 
-
-# ==================== МАГАЗИН (STARS / $ / ₽) ====================
 
 def shop_root_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -806,8 +792,6 @@ async def cb_houses_owned(cb: CallbackQuery) -> None:
     await send_inline_screen(cb, text, InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="👤 Профиль", callback_data="nav:profile")]]))
 
 
-# ==================== РЫНОК И АРЕНДА ====================
-
 def market_hub_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🛍 Рынок (игроки)", callback_data="hub:market_list")],
@@ -998,8 +982,6 @@ async def msg_rent_create(message: Message, state: FSMContext) -> None:
     await message.answer(msg)
 
 
-# ==================== БИЗНЕСЫ (ЛИМИТИРОВАННЫЕ / НЕЛИМИТИРОВАННЫЕ, КОФЕЙНЯ = 50) ====================
-
 @dp.message(F.text == "🏢 Бизнесы")
 async def menu_biz(message: Message, state: FSMContext) -> None:
     await state.clear()
@@ -1064,8 +1046,6 @@ async def cb_biz_owned(cb: CallbackQuery) -> None:
         text = "\n".join(lines)
     await send_inline_screen(cb, text, InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="👤 Профиль", callback_data="nav:profile")]]))
 
-
-# ==================== АУКЦИОН (РУБЛИ И ДОЛЛАРЫ, 1 $ = 2000 ₽) ====================
 
 @dp.message(F.text == "🏛 Аукцион")
 async def menu_auction(message: Message, state: FSMContext) -> None:
@@ -1151,8 +1131,6 @@ async def msg_auc_create(message: Message, state: FSMContext) -> None:
     await message.answer(msg)
 
 
-# ==================== РЕЙТИНГИ ====================
-
 @dp.message(F.text == "🏆 Рейтинги")
 async def menu_ratings(message: Message, state: FSMContext) -> None:
     await state.clear()
@@ -1180,8 +1158,6 @@ async def menu_ratings(message: Message, state: FSMContext) -> None:
 
     await send_inline_screen(message, "\n".join(lines), delete_prev=False)
 
-
-# ==================== ГАЙДЫ ====================
 
 @dp.message(F.text == "📖 Гайды")
 async def menu_guides(message: Message, state: FSMContext) -> None:
@@ -1214,8 +1190,6 @@ async def menu_guides(message: Message, state: FSMContext) -> None:
     )
     await send_inline_screen(message, text, delete_prev=False)
 
-
-# ==================== АДМИНКА ====================
 
 @dp.message(F.text == "🛠 Админка")
 async def menu_admin(message: Message, state: FSMContext) -> None:
@@ -1377,8 +1351,6 @@ async def msg_adm_give_other(message: Message, state: FSMContext) -> None:
     await state.clear()
     await message.answer(res, parse_mode="HTML")
 
-
-# ==================== ЗАПУСК ====================
 
 async def main() -> None:
     await db.init()
