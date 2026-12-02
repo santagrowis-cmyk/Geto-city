@@ -1,774 +1,828 @@
-import sqlite3
+import asyncio
+import json
 import time
+from typing import Any, Dict, List, Optional, Tuple
+import aiosqlite
 
-DB_PATH = "game_bot.db"
-STAMINA_REGEN_SEC = 120  # +1 стамина каждые 2 минуты
-MAX_LEVEL = 10
+DB_NAME = "economy_game.db"
 
-RARITY_ORDER = {
-    "Обычный": 1,
-    "Редкий": 2,
-    "Эпический": 3,
-    "Легендарный": 4,
-    "Мифический": 5,
+# Курсы валют
+RUB_PER_USD = 2000.0
+STARS_PER_USD = 2.0        # 1 $ = 2 звезды
+USD_PER_STAR = 1.5         # 1 звезда = 1.5 $ (для пакетов/обмена)
+
+# Предметы крафта (обычные + легендарные по 150$ + мифические по 500$)
+CRAFT_ITEMS: Dict[str, Dict[str, Any]] = {
+    # Обычные / редкие / эпические (примеры с ID)
+    "cr_1": {
+        "id": "cr_1",
+        "name": "Усиленная кирка",
+        "rarity": "Обычный",
+        "shop_usd": None,
+        "work_mult": 1.05,
+        "cd_mult": 0.97,
+        "base_sell_rub": 1200,
+    },
+    "cr_2": {
+        "id": "cr_2",
+        "name": "Инженерный набор",
+        "rarity": "Редкий",
+        "shop_usd": None,
+        "work_mult": 1.10,
+        "cd_mult": 0.95,
+        "base_sell_rub": 3500,
+    },
+    "cr_3": {
+        "id": "cr_3",
+        "name": "Турбо-экзоскелет",
+        "rarity": "Эпический",
+        "shop_usd": None,
+        "work_mult": 1.18,
+        "cd_mult": 0.90,
+        "base_sell_rub": 9000,
+    },
+    # Легендарные крафт-предметы — 150 $ в магазине за $
+    "cr_leg_1": {
+        "id": "cr_leg_1",
+        "name": "Хроно-бур «Атлант»",
+        "rarity": "Легендарный",
+        "shop_usd": 150,
+        "work_mult": 1.30,
+        "cd_mult": 0.85,
+        "base_sell_rub": 25000,
+    },
+    "cr_leg_2": {
+        "id": "cr_leg_2",
+        "name": "Квантовый манипулятор",
+        "rarity": "Легендарный",
+        "shop_usd": 150,
+        "work_mult": 1.32,
+        "cd_mult": 0.84,
+        "base_sell_rub": 26000,
+    },
+    # Мифические крафт-предметы — 500 $ в магазине за $
+    "cr_myth_1": {
+        "id": "cr_myth_1",
+        "name": "Ядро гипер-синтеза",
+        "rarity": "Мифический",
+        "shop_usd": 500,
+        "work_mult": 1.55,
+        "cd_mult": 0.75,
+        "base_sell_rub": 85000,
+    },
+    "cr_myth_2": {
+        "id": "cr_myth_2",
+        "name": "Перчатка Творца",
+        "rarity": "Мифический",
+        "shop_usd": 500,
+        "work_mult": 1.60,
+        "cd_mult": 0.72,
+        "base_sell_rub": 90000,
+    },
 }
 
-LEVEL_XP_THRESHOLDS = {
-    1: 0,
-    2: 120,
-    3: 320,
-    4: 620,
-    5: 1050,
-    6: 1650,
-    7: 2450,
-    8: 3500,
-    9: 4850,
-    10: 6500,
+# Хавчики (восстановление энергии)
+FOOD_ITEMS: Dict[str, Dict[str, Any]] = {
+    "food_1": {"id": "food_1", "name": "Шаурма «Бомба»", "energy": 25, "price_usd": 10, "price_rub": 2000},
+    "food_2": {"id": "food_2", "name": "Стейк Прайм", "energy": 60, "price_usd": 22, "price_rub": 4500},
+    "food_3": {"id": "food_3", "name": "Эликсир бодрости", "energy": 100, "price_usd": 35, "price_rub": 7000},
 }
 
-
-def calc_level(xp: int) -> tuple[int, int, int]:
-    safe_xp = max(0, int(xp or 0))
-    lvl = 1
-    for l_num in range(1, MAX_LEVEL + 1):
-        if safe_xp >= LEVEL_XP_THRESHOLDS[l_num]:
-            lvl = l_num
-        else:
-            break
-    if lvl >= MAX_LEVEL:
-        return MAX_LEVEL, max(0, safe_xp - LEVEL_XP_THRESHOLDS[MAX_LEVEL]), 0
-    cur_base = LEVEL_XP_THRESHOLDS[lvl]
-    next_base = LEVEL_XP_THRESHOLDS[lvl + 1]
-    return lvl, max(0, safe_xp - cur_base), max(1, next_base - cur_base)
-
-
-def get_conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH, timeout=30.0, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    return conn
-
-
-def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str):
-    existing = [r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
-    if column not in existing:
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
-
-
-def init_db():
-    with get_conn() as conn:
-        conn.executescript(
-            """
-            PRAGMA journal_mode = WAL;
-            PRAGMA synchronous = NORMAL;
-
-            CREATE TABLE IF NOT EXISTS users (
-                user_id INTEGER PRIMARY KEY,
-                nickname TEXT NOT NULL DEFAULT 'Игрок',
-                rub INTEGER NOT NULL DEFAULT 1000,
-                usd INTEGER NOT NULL DEFAULT 0,
-                bank INTEGER NOT NULL DEFAULT 0,
-                xp INTEGER NOT NULL DEFAULT 0,
-                starter_stamina INTEGER NOT NULL DEFAULT 100,
-                max_starter_stamina INTEGER NOT NULL DEFAULT 100,
-                work_stamina INTEGER NOT NULL DEFAULT 100,
-                max_work_stamina INTEGER NOT NULL DEFAULT 100,
-                last_stamina_ts REAL NOT NULL DEFAULT 0,
-                last_bank_ts REAL NOT NULL DEFAULT 0,
-                last_daily_ts REAL NOT NULL DEFAULT 0,
-                daily_streak INTEGER NOT NULL DEFAULT 0,
-                last_nick_ts REAL NOT NULL DEFAULT 0
-            );
-
-            CREATE TABLE IF NOT EXISTS job_cooldowns (
-                user_id INTEGER NOT NULL,
-                job_name TEXT NOT NULL,
-                next_ts REAL NOT NULL DEFAULT 0,
-                PRIMARY KEY (user_id, job_name)
-            );
-
-            CREATE TABLE IF NOT EXISTS equipped_job_items (
-                user_id INTEGER NOT NULL,
-                job_name TEXT NOT NULL,
-                item_name TEXT NOT NULL,
-                rarity TEXT NOT NULL,
-                cd_reduction REAL NOT NULL DEFAULT 0.0,
-                pay_mult REAL NOT NULL DEFAULT 1.0,
-                PRIMARY KEY (user_id, job_name)
-            );
-
-            CREATE TABLE IF NOT EXISTS resources (
-                user_id INTEGER NOT NULL,
-                res_key TEXT NOT NULL,
-                qty INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (user_id, res_key)
-            );
-
-            CREATE TABLE IF NOT EXISTS inventory (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                name TEXT NOT NULL,
-                rarity TEXT NOT NULL DEFAULT 'Обычный',
-                sell_price INTEGER NOT NULL DEFAULT 0,
-                job_name TEXT NOT NULL DEFAULT '',
-                cd_reduction REAL NOT NULL DEFAULT 0.0,
-                pay_mult REAL NOT NULL DEFAULT 1.0
-            );
-
-            CREATE TABLE IF NOT EXISTS user_businesses (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                biz_key TEXT NOT NULL,
-                name TEXT NOT NULL,
-                hourly_income INTEGER NOT NULL DEFAULT 0,
-                accrued INTEGER NOT NULL DEFAULT 0,
-                last_collect_ts REAL NOT NULL DEFAULT 0
-            );
-
-            CREATE TABLE IF NOT EXISTS market (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                seller_id INTEGER NOT NULL,
-                item_name TEXT NOT NULL,
-                rarity TEXT NOT NULL DEFAULT 'Обычный',
-                price INTEGER NOT NULL DEFAULT 100,
-                job_name TEXT NOT NULL DEFAULT '',
-                cd_reduction REAL NOT NULL DEFAULT 0.0,
-                pay_mult REAL NOT NULL DEFAULT 1.0
-            );
-
-            CREATE TABLE IF NOT EXISTS dice_rooms (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                creator_id INTEGER NOT NULL,
-                creator_name TEXT NOT NULL,
-                bet INTEGER NOT NULL,
-                max_players INTEGER NOT NULL DEFAULT 2,
-                created_at REAL NOT NULL DEFAULT 0
-            );
-
-            CREATE TABLE IF NOT EXISTS dice_room_players (
-                room_id INTEGER NOT NULL,
-                user_id INTEGER NOT NULL,
-                nickname TEXT NOT NULL,
-                roll INTEGER,
-                PRIMARY KEY (room_id, user_id)
-            );
-            """
-        )
-
-        _ensure_column(conn, "users", "xp", "INTEGER NOT NULL DEFAULT 0")
-        _ensure_column(conn, "users", "starter_stamina", "INTEGER NOT NULL DEFAULT 100")
-        _ensure_column(conn, "users", "max_starter_stamina", "INTEGER NOT NULL DEFAULT 100")
-        _ensure_column(conn, "users", "work_stamina", "INTEGER NOT NULL DEFAULT 100")
-        _ensure_column(conn, "users", "max_work_stamina", "INTEGER NOT NULL DEFAULT 100")
-        _ensure_column(conn, "users", "last_stamina_ts", "REAL NOT NULL DEFAULT 0")
-        _ensure_column(conn, "users", "last_bank_ts", "REAL NOT NULL DEFAULT 0")
-        _ensure_column(conn, "users", "last_daily_ts", "REAL NOT NULL DEFAULT 0")
-        _ensure_column(conn, "users", "daily_streak", "INTEGER NOT NULL DEFAULT 0")
-        _ensure_column(conn, "users", "last_nick_ts", "REAL NOT NULL DEFAULT 0")
-
-        _ensure_column(conn, "inventory", "job_name", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "inventory", "cd_reduction", "REAL NOT NULL DEFAULT 0.0")
-        _ensure_column(conn, "inventory", "pay_mult", "REAL NOT NULL DEFAULT 1.0")
-
-        _ensure_column(conn, "market", "job_name", "TEXT NOT NULL DEFAULT ''")
-        _ensure_column(conn, "market", "cd_reduction", "REAL NOT NULL DEFAULT 0.0")
-        _ensure_column(conn, "market", "pay_mult", "REAL NOT NULL DEFAULT 1.0")
-
-        _ensure_column(conn, "user_businesses", "accrued", "INTEGER NOT NULL DEFAULT 0")
-        _ensure_column(conn, "user_businesses", "last_collect_ts", "REAL NOT NULL DEFAULT 0")
-
-        conn.commit()
-
-
-def user_exists(user_id: int) -> bool:
-    with get_conn() as conn:
-        row = conn.execute("SELECT 1 FROM users WHERE user_id = ?", (int(user_id),)).fetchone()
-        return row is not None
-
-
-def get_user(user_id: int, default_name: str = "Игрок") -> dict:
-    now = time.time()
-    clean_name = ((default_name or "Игрок").strip() or "Игрок")[:20]
-
-    with get_conn() as conn:
-        row = conn.execute("SELECT * FROM users WHERE user_id = ?", (int(user_id),)).fetchone()
-        if not row:
-            conn.execute(
-                """
-                INSERT INTO users (user_id, nickname, last_stamina_ts, last_bank_ts)
-                VALUES (?, ?, ?, ?)
-                """,
-                (int(user_id), clean_name, now, now),
-            )
-            conn.commit()
-            row = conn.execute("SELECT * FROM users WHERE user_id = ?", (int(user_id),)).fetchone()
-
-        user = dict(row)
-        last_ts = float(user.get("last_stamina_ts") or now)
-        elapsed = now - last_ts
-        regen = int(elapsed // STAMINA_REGEN_SEC) if elapsed > 0 else 0
-
-        new_st = int(user.get("starter_stamina") or 0)
-        max_st = int(user.get("max_starter_stamina") or 100)
-        new_wk = int(user.get("work_stamina") or 0)
-        max_wk = int(user.get("max_work_stamina") or 100)
-        changed = False
-
-        if regen > 0:
-            if new_st < max_st:
-                new_st = min(max_st, new_st + regen)
-                changed = True
-            if new_wk < max_wk:
-                new_wk = min(max_wk, new_wk + regen)
-                changed = True
-
-            if new_st >= max_st and new_wk >= max_wk:
-                new_ts = now
-            else:
-                new_ts = last_ts + regen * STAMINA_REGEN_SEC
-            changed = True
-        else:
-            new_ts = last_ts
-            if new_st >= max_st and new_wk >= max_wk:
-                new_ts = now
-
-        if changed or abs(new_ts - last_ts) > 1e-6:
-            conn.execute(
-                """
-                UPDATE users
-                SET starter_stamina = ?, work_stamina = ?, last_stamina_ts = ?
-                WHERE user_id = ?
-                """,
-                (new_st, new_wk, new_ts, int(user_id)),
-            )
-            conn.commit()
-            user["starter_stamina"] = new_st
-            user["work_stamina"] = new_wk
-            user["last_stamina_ts"] = new_ts
-
-        lvl, xp_in_lvl, xp_need = calc_level(int(user.get("xp") or 0))
-        user["level"] = lvl
-        user["xp_in_level"] = xp_in_lvl
-        user["xp_need"] = xp_need
-        return user
-
-
-def update_user(user_id: int, **kwargs):
-    if not kwargs:
-        return
-    get_user(int(user_id))
-    cols = ", ".join(f"{k} = ?" for k in kwargs)
-    vals = list(kwargs.values()) + [int(user_id)]
-    with get_conn() as conn:
-        conn.execute(f"UPDATE users SET {cols} WHERE user_id = ?", vals)
-        conn.commit()
-
-
-def add_balance(user_id: int, rub: int = 0, usd: int = 0):
-    get_user(int(user_id))
-    with get_conn() as conn:
-        conn.execute(
-            "UPDATE users SET rub = rub + ?, usd = usd + ? WHERE user_id = ?",
-            (int(rub), int(usd), int(user_id)),
-        )
-        conn.commit()
-
-
-def add_xp(user_id: int, amount: int) -> tuple[int, bool]:
-    if amount <= 0:
-        u = get_user(int(user_id))
-        return u["level"], False
-    old_u = get_user(int(user_id))
-    old_lvl = old_u["level"]
-    new_xp = int(old_u.get("xp") or 0) + int(amount)
-    update_user(int(user_id), xp=new_xp)
-    new_u = get_user(int(user_id))
-    return new_u["level"], new_u["level"] > old_lvl
-
-
-def get_job_cd_left(user_id: int, job_name: str) -> int:
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT next_ts FROM job_cooldowns WHERE user_id = ? AND job_name = ?",
-            (int(user_id), job_name),
-        ).fetchone()
-    if not row:
-        return 0
-    return max(0, int(float(row["next_ts"] or 0) - time.time()))
-
-
-def set_job_cd(user_id: int, job_name: str, seconds: int):
-    next_ts = time.time() + max(0, int(seconds))
-    with get_conn() as conn:
-        conn.execute(
-            """
-            INSERT INTO job_cooldowns (user_id, job_name, next_ts) VALUES (?, ?, ?)
-            ON CONFLICT(user_id, job_name) DO UPDATE SET next_ts = excluded.next_ts
-            """,
-            (int(user_id), job_name, next_ts),
-        )
-        conn.commit()
-
-
-def get_equipped_job_item(user_id: int, job_name: str) -> dict | None:
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT * FROM equipped_job_items WHERE user_id = ? AND job_name = ?",
-            (int(user_id), job_name),
-        ).fetchone()
-    return dict(row) if row else None
-
-
-def get_all_equipped_items(user_id: int) -> list[dict]:
-    with get_conn() as conn:
-        rows = conn.execute(
-            "SELECT * FROM equipped_job_items WHERE user_id = ? ORDER BY job_name ASC",
-            (int(user_id),),
-        ).fetchall()
-    return [dict(r) for r in rows]
-
-
-def get_resource(user_id: int, res_key: str) -> int:
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT qty FROM resources WHERE user_id = ? AND res_key = ?",
-            (int(user_id), res_key),
-        ).fetchone()
-        return int(row["qty"]) if row else 0
-
-
-def add_resource(user_id: int, res_key: str, delta: int) -> int:
-    get_user(int(user_id))
-    with get_conn() as conn:
-        cur = get_resource(int(user_id), res_key)
-        new_qty = max(0, cur + int(delta))
-        conn.execute(
-            """
-            INSERT INTO resources (user_id, res_key, qty) VALUES (?, ?, ?)
-            ON CONFLICT(user_id, res_key) DO UPDATE SET qty = excluded.qty
-            """,
-            (int(user_id), res_key, new_qty),
-        )
-        conn.commit()
-        return new_qty
-
-
-def spend_stamina(user_id: int, pool: str, amount: int) -> bool:
-    user = get_user(int(user_id))
-    field = "starter_stamina" if pool == "starter" else "work_stamina"
-    cost = max(0, int(amount))
-    if int(user[field]) < cost:
-        return False
-
-    now = time.time()
-    was_full = (
-        int(user["starter_stamina"]) >= int(user["max_starter_stamina"])
-        and int(user["work_stamina"]) >= int(user["max_work_stamina"])
-    )
-    new_val = int(user[field]) - cost
-    new_ts = now if was_full else float(user["last_stamina_ts"] or now)
-    update_user(int(user_id), **{field: new_val, "last_stamina_ts": new_ts})
-    return True
-
-
-def calc_bank_interest(user_id: int) -> int:
-    user = get_user(int(user_id))
-    now = time.time()
-    bank_val = int(user.get("bank") or 0)
-    last_bank_ts = float(user.get("last_bank_ts") or now)
-
-    if bank_val <= 0:
-        update_user(int(user_id), last_bank_ts=now)
-        return 0
-
-    days = int((now - last_bank_ts) // 86400)
-    if days > 0:
-        new_bank = int(bank_val * (1.03 ** days))
-        update_user(
-            int(user_id),
-            bank=new_bank,
-            last_bank_ts=last_bank_ts + days * 86400,
-        )
-        return new_bank
-    return bank_val
-
-
-def add_item(
-    user_id: int,
-    name: str,
-    rarity: str,
-    sell_price: int,
-    job_name: str = "",
-    cd_reduction: float = 0.0,
-    pay_mult: float = 1.0,
-):
-    get_user(int(user_id))
-    with get_conn() as conn:
-        conn.execute(
-            """
-            INSERT INTO inventory (user_id, name, rarity, sell_price, job_name, cd_reduction, pay_mult)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                int(user_id),
-                name,
-                rarity,
-                int(sell_price),
-                job_name or "",
-                float(cd_reduction or 0.0),
-                float(pay_mult or 1.0),
-            ),
-        )
-        conn.commit()
-
-
-def get_inventory(user_id: int) -> list[dict]:
-    with get_conn() as conn:
-        rows = conn.execute(
-            "SELECT * FROM inventory WHERE user_id = ? ORDER BY id DESC", (int(user_id),)
-        ).fetchall()
-        return [dict(r) for r in rows]
-
-
-def equip_item(user_id: int, item_id: int) -> tuple[bool, str]:
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT * FROM inventory WHERE id = ? AND user_id = ?", (int(item_id), int(user_id))
-        ).fetchone()
-        if not row:
-            return False, "Предмет с таким ID не найден."
-
-        j_name = row["job_name"] or ""
-        if not j_name:
-            return False, "Этот предмет нельзя экипировать на работу."
-
-        new_rank = RARITY_ORDER.get(row["rarity"], 0)
-        cur_eq = conn.execute(
-            "SELECT * FROM equipped_job_items WHERE user_id = ? AND job_name = ?",
-            (int(user_id), j_name),
-        ).fetchone()
-
-        if cur_eq:
-            cur_rank = RARITY_ORDER.get(cur_eq["rarity"], 0)
-            if cur_rank > new_rank:
-                return (
-                    False,
-                    f"На работе <b>{j_name}</b> уже стоит более редкий предмет: <b>{cur_eq['item_name']}</b> ({cur_eq['rarity']}).",
+# Ресурсы для крафта / скупщика
+RESOURCES: Dict[str, Dict[str, Any]] = {
+    "res_iron": {"id": "res_iron", "name": "Железная руда", "sell_rub": 150},
+    "res_gold": {"id": "res_gold", "name": "Золотой слиток", "sell_rub": 600},
+    "res_core": {"id": "res_core", "name": "Редкий сплав", "sell_rub": 1800},
+}
+
+# Рецепты крафта: output_item_id -> {"chance": %, "materials": {res_id: qty}}
+CRAFT_RECIPES: Dict[str, Dict[str, Any]] = {
+    "cr_1": {"chance": 85, "materials": {"res_iron": 5}},
+    "cr_2": {"chance": 65, "materials": {"res_iron": 8, "res_gold": 3}},
+    "cr_3": {"chance": 45, "materials": {"res_gold": 6, "res_core": 2}},
+    "cr_leg_1": {"chance": 25, "materials": {"res_gold": 12, "res_core": 5}},
+    "cr_leg_2": {"chance": 22, "materials": {"res_gold": 15, "res_core": 6}},
+    "cr_myth_1": {"chance": 12, "materials": {"res_core": 12, "res_gold": 25}},
+    "cr_myth_2": {"chance": 10, "materials": {"res_core": 15, "res_gold": 30}},
+}
+
+# Работы: base_pay_rub, success_chance (%), energy_cost, cooldown_sec
+JOBS: Dict[str, Dict[str, Any]] = {
+    "job_loader": {
+        "id": "job_loader",
+        "name": "Грузчик на складе",
+        "pay_rub": 2500,
+        "success_chance": 80,
+        "energy": 15,
+        "cd": 30,
+    },
+    "job_mechanic": {
+        "id": "job_mechanic",
+        "name": "Автомеханик",
+        "pay_rub": 7500,
+        "success_chance": 70,
+        "energy": 25,
+        "cd": 60,
+    },
+    "job_architect": {
+        "id": "job_architect",
+        "name": "Главный инженер",
+        "pay_rub": 22000,
+        "success_chance": 60,
+        "energy": 40,
+        "cd": 120,
+    },
+}
+
+# Бизнесы:
+# limited=True -> доход идёт от игроков (включая маркет)
+# limited=False -> доход не от игроков
+BUSINESSES: Dict[str, Dict[str, Any]] = {
+    "biz_kiosk": {
+        "id": "biz_kiosk",
+        "name": "Ларёк у метро",
+        "price_rub": 40000,
+        "income_rub_per_cycle": 3500,
+        "limited": False,
+        "limit": None,
+    },
+    "biz_cafe": {
+        "id": "biz_cafe",
+        "name": "Кофейня",
+        "price_rub": 120000,
+        "income_rub_per_cycle": 12000,
+        "limited": True,
+        "limit": 50,  # Лимит 50
+    },
+    "biz_market": {
+        "id": "biz_market",
+        "name": "Маркет",
+        "price_rub": 250000,
+        "income_rub_per_cycle": 25000,
+        "limited": True,  # Доход от игроков -> лимитированный
+        "limit": 20,
+    },
+    "biz_factory": {
+        "id": "biz_factory",
+        "name": "Частный завод",
+        "price_rub": 500000,
+        "income_rub_per_cycle": 48000,
+        "limited": False,
+        "limit": None,
+    },
+    "biz_mall": {
+        "id": "biz_mall",
+        "name": "Торговый центр",
+        "price_rub": 950000,
+        "income_rub_per_cycle": 90000,
+        "limited": True,
+        "limit": 10,
+    },
+}
+
+# Автосалон за рубли (3 класса):
+# Низкий класс: 15 машин (+1 рейтинг)
+# Средний класс: 20 машин (+3 рейтинг)
+# Премиум-класс: 10 машин (+8 рейтинг, цель ~1 неделя активной игры)
+CARS: Dict[str, Dict[str, Any]] = {}
+
+_low_names = [
+    "Lada Granta", "ВАЗ-2114", "Daewoo Nexia", "Chevrolet Cobalt", "Renault Logan",
+    "Hyundai Solaris", "Kia Rio", "Volkswagen Polo", "Skoda Rapid", "Nissan Almera",
+    "Toyota Corolla E150", "Ford Focus II", "Mazda 3 BK", "Opel Astra H", "Mitsubishi Lancer IX"
+]
+for i, name in enumerate(_low_names, start=1):
+    CARS[f"car_low_{i:02d}"] = {
+        "id": f"car_low_{i:02d}",
+        "name": name,
+        "class": "low",
+        "class_label": "Низкий класс",
+        "price_rub": 15000 + i * 3500,
+        "quality": 20 + i * 2,
+        "rating": 1,
+    }
+
+_mid_names = [
+    "BMW E39 530i", "Mercedes-Benz W211", "Audi A6 C6", "Volkswagen Golf GTI", "Toyota Camry XV50",
+    "Honda Accord VIII", "Mazda 6 GJ", "Subaru WRX", "Lexus IS250", "Infiniti G35",
+    "Volvo S60", "Peugeot 508", "Kia Stinger", "Hyundai Sonata DN8", "Skoda Octavia A8",
+    "Ford Mustang EcoBoost", "Dodge Charger SXT", "Jeep Grand Cherokee", "Nissan 350Z", "Audi S4 B8"
+]
+for i, name in enumerate(_mid_names, start=1):
+    CARS[f"car_mid_{i:02d}"] = {
+        "id": f"car_mid_{i:02d}",
+        "name": name,
+        "class": "mid",
+        "class_label": "Средний класс",
+        "price_rub": 110000 + i * 18000,
+        "quality": 50 + i * 2,
+        "rating": 3,
+    }
+
+_prem_names = [
+    "Porsche 911 Carrera", "Mercedes-AMG GT 63", "BMW M5 F90", "Audi RS6 Avant", "Lamborghini Huracan",
+    "Ferrari F8 Tributo", "Porsche Panamera Turbo S", "Range Rover Autobiography", "Aston Martin Vantage", "McLaren 720S"
+]
+for i, name in enumerate(_prem_names, start=1):
+    CARS[f"car_prem_{i:02d}"] = {
+        "id": f"car_prem_{i:02d}",
+        "name": name,
+        "class": "prem",
+        "class_label": "Премиум-класс",
+        "price_rub": 1400000 + i * 220000,
+        "quality": 85 + i,
+        "rating": 8,
+    }
+
+# Дома (5 классов, не легендарные/мифические)
+# Лимиты покупок по классам: 5, 4, 3, 2, 1 (максимум 15 домов)
+HOUSES: Dict[str, Dict[str, Any]] = {
+    "house_c1": {
+        "id": "house_c1",
+        "class_num": 1,
+        "class_name": "1 класс · Студия у окраины",
+        "price_rub": 80000,
+        "max_buy": 5,
+        "work_bonus_pct": 4,
+        "rating": 2,
+    },
+    "house_c2": {
+        "id": "house_c2",
+        "class_num": 2,
+        "class_name": "2 класс · Таунхаус",
+        "price_rub": 220000,
+        "max_buy": 4,
+        "work_bonus_pct": 8,
+        "rating": 5,
+    },
+    "house_c3": {
+        "id": "house_c3",
+        "class_num": 3,
+        "class_name": "3 класс · Коттедж у леса",
+        "price_rub": 550000,
+        "max_buy": 3,
+        "work_bonus_pct": 14,
+        "rating": 10,
+    },
+    "house_c4": {
+        "id": "house_c4",
+        "class_num": 4,
+        "class_name": "4 класс · Панорамная вилла",
+        "price_rub": 1200000,
+        "max_buy": 2,
+        "work_bonus_pct": 22,
+        "rating": 18,
+    },
+    "house_c5": {
+        "id": "house_c5",
+        "class_num": 5,
+        "class_name": "5 класс · Императорский особняк",
+        "price_rub": 2500000,
+        "max_buy": 1,
+        "work_bonus_pct": 35,
+        "rating": 30,
+    },
+}
+
+MONTH_PASS_PRICE_USD = 1000
+MONTH_PASS_DURATION_SEC = 30 * 24 * 3600
+
+
+def get_all_items_catalog() -> Dict[str, Dict[str, Any]]:
+    """Единый справочник всех предметов с ID для админки."""
+    catalog: Dict[str, Dict[str, Any]] = {}
+    for k, v in CRAFT_ITEMS.items():
+        catalog[k] = {**v, "category": "craft"}
+    for k, v in FOOD_ITEMS.items():
+        catalog[k] = {**v, "category": "food"}
+    for k, v in RESOURCES.items():
+        catalog[k] = {**v, "category": "resource"}
+    for k, v in CARS.items():
+        catalog[k] = {**v, "category": "car"}
+    for k, v in HOUSES.items():
+        catalog[k] = {**v, "category": "house"}
+    return catalog
+
+
+class Database:
+    def __init__(self, db_path: str = DB_NAME):
+        self.db_path = db_path
+        self._lock = asyncio.Lock()
+
+    async def init(self) -> None:
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.executescript("""
+                CREATE TABLE IF NOT EXISTS users (
+                    user_id INTEGER PRIMARY KEY,
+                    username TEXT,
+                    full_name TEXT,
+                    rub REAL NOT NULL DEFAULT 10000.0,
+                    usd REAL NOT NULL DEFAULT 0.0,
+                    stars INTEGER NOT NULL DEFAULT 0,
+                    bank_rub REAL NOT NULL DEFAULT 0.0,
+                    last_deposit_ts REAL NOT NULL DEFAULT 0.0,
+                    energy INTEGER NOT NULL DEFAULT 100,
+                    max_energy INTEGER NOT NULL DEFAULT 100,
+                    spent_energy INTEGER NOT NULL DEFAULT 0,
+                    online_seconds INTEGER NOT NULL DEFAULT 0,
+                    last_seen_ts REAL NOT NULL DEFAULT 0.0,
+                    work_cd_until REAL NOT NULL DEFAULT 0.0,
+                    pass_until REAL NOT NULL DEFAULT 0.0,
+                    inventory_json TEXT NOT NULL DEFAULT '{}',
+                    cars_json TEXT NOT NULL DEFAULT '[]',
+                    houses_json TEXT NOT NULL DEFAULT '{}',
+                    businesses_json TEXT NOT NULL DEFAULT '{}',
+                    created_at REAL NOT NULL DEFAULT 0.0
+                );
+
+                CREATE TABLE IF NOT EXISTS market_listings (
+                    listing_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    seller_id INTEGER NOT NULL,
+                    item_id TEXT NOT NULL,
+                    item_name TEXT NOT NULL,
+                    qty INTEGER NOT NULL,
+                    price_rub REAL NOT NULL,
+                    created_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS rentals (
+                    rental_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    owner_id INTEGER NOT NULL,
+                    renter_id INTEGER,
+                    item_id TEXT NOT NULL,
+                    item_name TEXT NOT NULL,
+                    price_per_hour_rub REAL NOT NULL,
+                    duration_hours INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'open', -- open | active | finished
+                    started_at REAL,
+                    ends_at REAL
+                );
+
+                CREATE TABLE IF NOT EXISTS auctions (
+                    auction_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    seller_id INTEGER NOT NULL,
+                    biz_id TEXT NOT NULL,
+                    biz_name TEXT NOT NULL,
+                    currency TEXT NOT NULL, -- 'RUB' or 'USD'
+                    start_price REAL NOT NULL,
+                    current_bid REAL NOT NULL,
+                    highest_bidder_id INTEGER,
+                    ends_at REAL NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'active' -- active | closed
+                );
+            """)
+            await db.commit()
+
+    async def ensure_user(self, user_id: int, username: str = "", full_name: str = "") -> Dict[str, Any]:
+        now = time.time()
+        async with self._lock:
+            async with aiosqlite.connect(self.db_path) as db:
+                db.row_factory = aiosqlite.Row
+                cur = await db.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
+                row = await cur.fetchone()
+                if not row:
+                    await db.execute(
+                        """
+                        INSERT INTO users (
+                            user_id, username, full_name, last_deposit_ts, last_seen_ts, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (user_id, username or "", full_name or "Игрок", now, now, now),
+                    )
+                    await db.commit()
+                    cur = await db.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
+                    row = await cur.fetchone()
+                else:
+                    # Учитываем время онлайн в боте между действиями (кап 300 сек за один шаг)
+                    elapsed = max(0.0, min(now - (row["last_seen_ts"] or now), 300.0))
+                    new_online = int(row["online_seconds"]) + int(elapsed)
+                    await db.execute(
+                        """
+                        UPDATE users
+                        SET username = ?, full_name = ?, online_seconds = ?, last_seen_ts = ?
+                        WHERE user_id = ?
+                        """,
+                        (username or row["username"], full_name or row["full_name"], new_online, now, user_id),
+                    )
+                    await db.commit()
+                    cur = await db.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
+                    row = await cur.fetchone()
+
+                return self._row_to_user(row)
+
+    def _row_to_user(self, row: aiosqlite.Row) -> Dict[str, Any]:
+        d = dict(row)
+        d["inventory"] = json.loads(d.pop("inventory_json") or "{}")
+        d["cars"] = json.loads(d.pop("cars_json") or "[]")
+        d["houses"] = json.loads(d.pop("houses_json") or "{}")
+        d["businesses"] = json.loads(d.pop("businesses_json") or "{}")
+        d["has_pass"] = float(d.get("pass_until") or 0.0) > time.time()
+        return d
+
+    async def get_user(self, user_id: int) -> Optional[Dict[str, Any]]:
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cur = await db.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
+            row = await cur.fetchone()
+            return self._row_to_user(row) if row else None
+
+    async def save_user_fields(self, user_id: int, fields: Dict[str, Any]) -> None:
+        if "inventory" in fields:
+            fields["inventory_json"] = json.dumps(fields.pop("inventory"), ensure_ascii=False)
+        if "cars" in fields:
+            fields["cars_json"] = json.dumps(fields.pop("cars"), ensure_ascii=False)
+        if "houses" in fields:
+            fields["houses_json"] = json.dumps(fields.pop("houses"), ensure_ascii=False)
+        if "businesses" in fields:
+            fields["businesses_json"] = json.dumps(fields.pop("businesses"), ensure_ascii=False)
+        fields.pop("has_pass", None)
+
+        if not fields:
+            return
+        set_clause = ", ".join(f"{k} = ?" for k in fields.keys())
+        values = list(fields.values()) + [user_id]
+        async with self._lock:
+            async with aiosqlite.connect(self.db_path) as db:
+                await db.execute(f"UPDATE users SET {set_clause} WHERE user_id = ?", values)
+                await db.commit()
+
+    def calculate_rating(self, user: Dict[str, Any]) -> int:
+        rating = 0
+        for car_id in user.get("cars", []):
+            car = CARS.get(car_id)
+            if car:
+                rating += int(car["rating"])
+        for house_id, qty in user.get("houses", {}).items():
+            house = HOUSES.get(house_id)
+            if house:
+                rating += int(house["rating"]) * int(qty)
+        return rating
+
+    def calculate_house_work_bonus(self, user: Dict[str, Any]) -> float:
+        """Возвращает множитель зарплаты от домов (например, 1.25 = +25%)."""
+        bonus_pct = 0.0
+        for house_id, qty in user.get("houses", {}).items():
+            house = HOUSES.get(house_id)
+            if house:
+                bonus_pct += float(house["work_bonus_pct"]) * int(qty)
+        return 1.0 + (bonus_pct / 100.0)
+
+    def calculate_craft_item_boosts(self, user: Dict[str, Any]) -> Tuple[float, float]:
+        """Возвращает (work_mult, cd_mult) от крафт-предметов в инвентаре."""
+        work_mult = 1.0
+        cd_mult = 1.0
+        inv = user.get("inventory", {})
+        for item_id, qty in inv.items():
+            if qty > 0 and item_id in CRAFT_ITEMS:
+                it = CRAFT_ITEMS[item_id]
+                work_mult *= float(it["work_mult"])
+                cd_mult *= float(it["cd_mult"])
+        return work_mult, cd_mult
+
+    async def accrue_bank_interest(self, user_id: int) -> Tuple[int, float]:
+        """
+        Каждые 12 часов начисляет +10% на вклад (или +15% при активном месячном пропуске).
+        Возвращает (число_начисленных_периодов, сумма_начислений).
+        """
+        user = await self.get_user(user_id)
+        if not user:
+            return 0, 0.0
+        bank_rub = float(user["bank_rub"])
+        last_ts = float(user["last_deposit_ts"] or time.time())
+        now = time.time()
+        period_sec = 12 * 3600
+
+        if bank_rub <= 0 or now - last_ts < period_sec:
+            return 0, 0.0
+
+        periods = int((now - last_ts) // period_sec)
+        rate = 0.15 if user["has_pass"] else 0.10
+        new_balance = bank_rub * ((1.0 + rate) ** periods)
+        added = round(new_balance - bank_rub, 2)
+        new_last_ts = last_ts + periods * period_sec
+
+        await self.save_user_fields(user_id, {
+            "bank_rub": round(new_balance, 2),
+            "last_deposit_ts": new_last_ts,
+        })
+        return periods, added
+
+    async def count_limited_business_owners(self, biz_id: str) -> int:
+        """Считает, сколько лимитированных бизнесов данного типа уже куплено/выдано."""
+        count = 0
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cur = await db.execute("SELECT businesses_json FROM users")
+            rows = await cur.fetchall()
+            for r in rows:
+                biz_map = json.loads(r["businesses_json"] or "{}")
+                if int(biz_map.get(biz_id, 0)) > 0:
+                    count += int(biz_map.get(biz_id, 0))
+        return count
+
+    async def get_all_users(self) -> List[Dict[str, Any]]:
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cur = await db.execute("SELECT * FROM users")
+            rows = await cur.fetchall()
+            return [self._row_to_user(r) for r in rows]
+
+    async def add_market_listing(self, seller_id: int, item_id: str, qty: int, price_rub: float) -> Tuple[bool, str]:
+        catalog = get_all_items_catalog()
+        item = catalog.get(item_id)
+        if not item:
+            return False, "Предмет не найден."
+        user = await self.get_user(seller_id)
+        if not user:
+            return False, "Пользователь не найден."
+        inv = user["inventory"]
+        if int(inv.get(item_id, 0)) < qty:
+            return False, "Недостаточно предметов в инвентаре."
+
+        inv[item_id] = int(inv.get(item_id, 0)) - qty
+        if inv[item_id] <= 0:
+            inv.pop(item_id, None)
+
+        await self.save_user_fields(seller_id, {"inventory": inv})
+        async with self._lock:
+            async with aiosqlite.connect(self.db_path) as db:
+                await db.execute(
+                    """
+                    INSERT INTO market_listings (seller_id, item_id, item_name, qty, price_rub, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (seller_id, item_id, item["name"], qty, price_rub, time.time()),
                 )
-            conn.execute(
-                """
-                INSERT INTO inventory (user_id, name, rarity, sell_price, job_name, cd_reduction, pay_mult)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    int(user_id),
-                    cur_eq["item_name"],
-                    cur_eq["rarity"],
-                    max(500, int(float(cur_eq["pay_mult"] or 1.0) * 2500)),
-                    j_name,
-                    float(cur_eq["cd_reduction"] or 0.0),
-                    float(cur_eq["pay_mult"] or 1.0),
-                ),
+                await db.commit()
+        return True, "Лот выставлен на рынок."
+
+    async def buy_market_listing(self, buyer_id: int, listing_id: int) -> Tuple[bool, str]:
+        async with self._lock:
+            async with aiosqlite.connect(self.db_path) as db:
+                db.row_factory = aiosqlite.Row
+                cur = await db.execute("SELECT * FROM market_listings WHERE listing_id = ?", (listing_id,))
+                lot = await cur.fetchone()
+                if not lot:
+                    return False, "Лот уже продан или снят."
+                if lot["seller_id"] == buyer_id:
+                    return False, "Нельзя купить собственный лот."
+
+                cur_b = await db.execute("SELECT * FROM users WHERE user_id = ?", (buyer_id,))
+                buyer_row = await cur_b.fetchone()
+                if not buyer_row:
+                    return False, "Покупатель не найден."
+                buyer = self._row_to_user(buyer_row)
+
+                # Комиссия рынка: 5% обычно, 2% с месячным пропуском
+                fee_rate = 0.02 if buyer["has_pass"] else 0.05
+                total_cost = round(float(lot["price_rub"]) * (1.0 + fee_rate), 2)
+                if float(buyer["rub"]) < total_cost:
+                    return False, f"Недостаточно рублей (нужно {total_cost:,.0f} ₽ с учётом комиссии {fee_rate*100:.0f}%)."
+
+                buyer_inv = buyer["inventory"]
+                buyer_inv[lot["item_id"]] = int(buyer_inv.get(lot["item_id"], 0)) + int(lot["qty"])
+
+                await db.execute(
+                    "UPDATE users SET rub = rub - ?, inventory_json = ? WHERE user_id = ?",
+                    (total_cost, json.dumps(buyer_inv, ensure_ascii=False), buyer_id),
+                )
+                await db.execute(
+                    "UPDATE users SET rub = rub + ? WHERE user_id = ?",
+                    (float(lot["price_rub"]), lot["seller_id"]),
+                )
+                await db.execute("DELETE FROM market_listings WHERE listing_id = ?", (listing_id,))
+                await db.commit()
+        return True, f"Куплено: {lot['item_name']} x{lot['qty']}!"
+
+    async def create_rental(self, owner_id: int, item_id: str, price_per_hour_rub: float, duration_hours: int) -> Tuple[bool, str]:
+        if item_id not in CRAFT_ITEMS:
+            return False, "В аренду можно сдавать только крафт-предметы."
+        if price_per_hour_rub <= 0 or duration_hours <= 0:
+            return False, "Цена за час и длительность должны быть больше 0."
+        user = await self.get_user(owner_id)
+        if not user:
+            return False, "Игрок не найден."
+        inv = user["inventory"]
+        if int(inv.get(item_id, 0)) < 1:
+            return False, "У вас нет этого крафт-предмета в инвентаре."
+
+        inv[item_id] -= 1
+        if inv[item_id] <= 0:
+            inv.pop(item_id, None)
+        await self.save_user_fields(owner_id, {"inventory": inv})
+
+        async with self._lock:
+            async with aiosqlite.connect(self.db_path) as db:
+                await db.execute(
+                    """
+                    INSERT INTO rentals (owner_id, item_id, item_name, price_per_hour_rub, duration_hours, status)
+                    VALUES (?, ?, ?, ?, ?, 'open')
+                    """,
+                    (owner_id, item_id, CRAFT_ITEMS[item_id]["name"], price_per_hour_rub, duration_hours),
+                )
+                await db.commit()
+        return True, "Предмет выставлен в аренду."
+
+    async def take_rental(self, renter_id: int, rental_id: int) -> Tuple[bool, str]:
+        now = time.time()
+        async with self._lock:
+            async with aiosqlite.connect(self.db_path) as db:
+                db.row_factory = aiosqlite.Row
+                cur = await db.execute("SELECT * FROM rentals WHERE rental_id = ? AND status = 'open'", (rental_id,))
+                r = await cur.fetchone()
+                if not r:
+                    return False, "Аренда недоступна."
+                if r["owner_id"] == renter_id:
+                    return False, "Нельзя арендовать свой предмет."
+
+                cur_u = await db.execute("SELECT * FROM users WHERE user_id = ?", (renter_id,))
+                u_row = await cur_u.fetchone()
+                renter = self._row_to_user(u_row)
+                total_rub = round(float(r["price_per_hour_rub"]) * int(r["duration_hours"]), 2)
+                if float(renter["rub"]) < total_rub:
+                    return False, f"Недостаточно рублей (нужно {total_rub:,.0f} ₽)."
+
+                ends_at = now + int(r["duration_hours"]) * 3600
+                await db.execute("UPDATE users SET rub = rub - ? WHERE user_id = ?", (total_rub, renter_id))
+                await db.execute("UPDATE users SET rub = rub + ? WHERE user_id = ?", (total_rub, r["owner_id"]))
+                await db.execute(
+                    """
+                    UPDATE rentals
+                    SET renter_id = ?, status = 'active', started_at = ?, ends_at = ?
+                    WHERE rental_id = ?
+                    """,
+                    (renter_id, now, ends_at, rental_id),
+                )
+                await db.commit()
+        return True, f"Вы арендовали {r['item_name']} на {r['duration_hours']} ч.!"
+
+    async def process_expired_rentals(self) -> None:
+        """Возвращает арендованные крафт-предметы владельцам по истечении срока."""
+        now = time.time()
+        async with self._lock:
+            async with aiosqlite.connect(self.db_path) as db:
+                db.row_factory = aiosqlite.Row
+                cur = await db.execute(
+                    "SELECT * FROM rentals WHERE status = 'active' AND ends_at <= ?",
+                    (now,),
+                )
+                expired = await cur.fetchall()
+                for r in expired:
+                    cur_o = await db.execute("SELECT inventory_json FROM users WHERE user_id = ?", (r["owner_id"],))
+                    o_row = await cur_o.fetchone()
+                    if o_row:
+                        inv = json.loads(o_row["inventory_json"] or "{}")
+                        inv[r["item_id"]] = int(inv.get(r["item_id"], 0)) + 1
+                        await db.execute(
+                            "UPDATE users SET inventory_json = ? WHERE user_id = ?",
+                            (json.dumps(inv, ensure_ascii=False), r["owner_id"]),
+                        )
+                    await db.execute("UPDATE rentals SET status = 'finished' WHERE rental_id = ?", (r["rental_id"],))
+                if expired:
+                    await db.commit()
+
+    async def get_user_active_rental_boosts(self, user_id: int) -> Tuple[float, float]:
+        await self.process_expired_rentals()
+        now = time.time()
+        work_mult = 1.0
+        cd_mult = 1.0
+        async with aiosqlite.connect(self.db_path) as db:
+            db.row_factory = aiosqlite.Row
+            cur = await db.execute(
+                "SELECT item_id FROM rentals WHERE renter_id = ? AND status = 'active' AND ends_at > ?",
+                (user_id, now),
             )
+            rows = await cur.fetchall()
+            for r in rows:
+                it = CRAFT_ITEMS.get(r["item_id"])
+                if it:
+                    work_mult *= float(it["work_mult"])
+                    cd_mult *= float(it["cd_mult"])
+        return work_mult, cd_mult
 
-        conn.execute("DELETE FROM inventory WHERE id = ?", (int(item_id),))
-        conn.execute(
-            """
-            INSERT INTO equipped_job_items (user_id, job_name, item_name, rarity, cd_reduction, pay_mult)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(user_id, job_name) DO UPDATE SET
-                item_name = excluded.item_name,
-                rarity = excluded.rarity,
-                cd_reduction = excluded.cd_reduction,
-                pay_mult = excluded.pay_mult
-            """,
-            (
-                int(user_id),
-                j_name,
-                row["name"],
-                row["rarity"],
-                float(row["cd_reduction"] or 0.0),
-                float(row["pay_mult"] or 1.0),
-            ),
-        )
-        conn.commit()
+    async def create_limited_business_auction(
+        self, seller_id: int, biz_id: str, currency: str, start_price: float, duration_hours: int = 24
+    ) -> Tuple[bool, str]:
+        biz = BUSINESSES.get(biz_id)
+        if not biz or not biz["limited"]:
+            return False, "На аукцион можно выставлять только лимитированные бизнесы."
+        currency = currency.upper()
+        if currency not in ("RUB", "USD"):
+            return False, "Валюта аукциона должна быть RUB или USD."
+        if start_price <= 0:
+            return False, "Начальная цена должна быть больше 0."
 
-    cd_pct = int(round((row["cd_reduction"] or 0.0) * 100))
-    pay_bonus_pct = int(round((float(row["pay_mult"] or 1.0) - 1.0) * 100))
-    bonus_txt = f"-{cd_pct}% КД" + (f", +{pay_bonus_pct}% к выплате" if pay_bonus_pct > 0 else "")
-    return True, f"Экипировано на <b>{j_name}</b>: <b>{row['name']}</b> ({row['rarity']}) — <b>{bonus_txt}</b>!"
+        user = await self.get_user(seller_id)
+        if not user:
+            return False, "Игрок не найден."
+        biz_map = user["businesses"]
+        if int(biz_map.get(biz_id, 0)) < 1:
+            return False, "У вас нет этого бизнеса."
 
+        biz_map[biz_id] -= 1
+        if biz_map[biz_id] <= 0:
+            biz_map.pop(biz_id, None)
+        await self.save_user_fields(seller_id, {"businesses": biz_map})
 
-def sell_item_npc(user_id: int, item_id: int) -> tuple[bool, int, str]:
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT * FROM inventory WHERE id = ? AND user_id = ?", (int(item_id), int(user_id))
-        ).fetchone()
-        if not row:
-            return False, 0, ""
-        sell_val = int(row["sell_price"] or 0)
-        conn.execute("DELETE FROM inventory WHERE id = ?", (int(item_id),))
-        conn.execute("UPDATE users SET rub = rub + ? WHERE user_id = ?", (sell_val, int(user_id)))
-        conn.commit()
-        return True, sell_val, row["name"]
+        ends_at = time.time() + duration_hours * 3600
+        async with self._lock:
+            async with aiosqlite.connect(self.db_path) as db:
+                await db.execute(
+                    """
+                    INSERT INTO auctions (seller_id, biz_id, biz_name, currency, start_price, current_bid, ends_at, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'active')
+                    """,
+                    (seller_id, biz_id, biz["name"], currency, start_price, start_price, ends_at),
+                )
+                await db.commit()
+        return True, f"Бизнес «{biz['name']}» выставлен на аукцион ({currency})!"
 
+    async def place_auction_bid(self, bidder_id: int, auction_id: int, bid_amount: float) -> Tuple[bool, str]:
+        now = time.time()
+        async with self._lock:
+            async with aiosqlite.connect(self.db_path) as db:
+                db.row_factory = aiosqlite.Row
+                cur = await db.execute("SELECT * FROM auctions WHERE auction_id = ? AND status = 'active'", (auction_id,))
+                auc = await cur.fetchone()
+                if not auc:
+                    return False, "Аукцион не найден или завершён."
+                if now >= float(auc["ends_at"]):
+                    return False, "Время аукциона истекло."
+                if auc["seller_id"] == bidder_id:
+                    return False, "Нельзя ставить на свой лот."
+                if bid_amount <= float(auc["current_bid"]):
+                    return False, f"Ставка должна быть выше текущей ({auc['current_bid']})."
 
-def list_item_market(user_id: int, item_id: int, price: int) -> tuple[bool, str]:
-    clean_price = int(price)
-    if clean_price < 100:
-        return False, "Минимальная цена на рынке — 100 ₽."
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT * FROM inventory WHERE id = ? AND user_id = ?", (int(item_id), int(user_id))
-        ).fetchone()
-        if not row:
-            return False, "Предмет с таким ID не найден в инвентаре."
-        conn.execute("DELETE FROM inventory WHERE id = ?", (int(item_id),))
-        conn.execute(
-            """
-            INSERT INTO market (seller_id, item_name, rarity, price, job_name, cd_reduction, pay_mult)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                int(user_id),
-                row["name"],
-                row["rarity"],
-                clean_price,
-                row["job_name"] or "",
-                float(row["cd_reduction"] or 0.0),
-                float(row["pay_mult"] or 1.0),
-            ),
-        )
-        conn.commit()
-        return True, f"Выставлено на рынок: <b>{row['name']}</b> ({row['rarity']}) за {clean_price:,} ₽."
+                cur_u = await db.execute("SELECT * FROM users WHERE user_id = ?", (bidder_id,))
+                u_row = await cur_u.fetchone()
+                bidder = self._row_to_user(u_row)
 
+                curr = auc["currency"]
+                bal_field = "rub" if curr == "RUB" else "usd"
+                if float(bidder[bal_field]) < bid_amount:
+                    return False, f"Недостаточно средств ({curr})."
 
-def get_market_listings(limit: int = 15) -> list[dict]:
-    with get_conn() as conn:
-        rows = conn.execute(
-            "SELECT * FROM market ORDER BY id DESC LIMIT ?", (int(limit),)
-        ).fetchall()
-        return [dict(r) for r in rows]
+                # Возвращаем ставку прошлому лидеру, если был
+                prev_bidder_id = auc["highest_bidder_id"]
+                prev_bid = float(auc["current_bid"])
+                if prev_bidder_id and prev_bidder_id != bidder_id:
+                    await db.execute(
+                        f"UPDATE users SET {bal_field} = {bal_field} + ? WHERE user_id = ?",
+                        (prev_bid, prev_bidder_id),
+                    )
 
+                # Списываем новую ставку с текущего лидера
+                await db.execute(
+                    f"UPDATE users SET {bal_field} = {bal_field} - ? WHERE user_id = ?",
+                    (bid_amount, bidder_id),
+                )
+                await db.execute(
+                    """
+                    UPDATE auctions
+                    SET current_bid = ?, highest_bidder_id = ?
+                    WHERE auction_id = ?
+                    """,
+                    (bid_amount, bidder_id, auction_id),
+                )
+                await db.commit()
+        return True, f"Ставка {bid_amount} {curr} принята!"
 
-def buy_market_listing(buyer_id: int, listing_id: int) -> tuple[bool, str]:
-    buyer = get_user(int(buyer_id))
-    commission = 0
-    with get_conn() as conn:
-        lot = conn.execute("SELECT * FROM market WHERE id = ?", (int(listing_id),)).fetchone()
-        if not lot:
-            return False, "Лот не найден или уже куплен."
-        if int(lot["seller_id"]) == int(buyer_id):
-            return False, "Нельзя купить собственный лот."
-        price = int(lot["price"])
-        if int(buyer["rub"]) < price:
-            return False, "Недостаточно рублей."
-
-        commission = int(price * 0.05)
-        seller_gets = price - commission
-        conn.execute("UPDATE users SET rub = rub - ? WHERE user_id = ?", (price, int(buyer_id)))
-        conn.execute(
-            "UPDATE users SET rub = rub + ? WHERE user_id = ?", (seller_gets, int(lot["seller_id"]))
-        )
-        conn.execute(
-            """
-            INSERT INTO inventory (user_id, name, rarity, sell_price, job_name, cd_reduction, pay_mult)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                int(buyer_id),
-                lot["item_name"],
-                lot["rarity"],
-                max(100, price // 2),
-                lot["job_name"] or "",
-                float(lot["cd_reduction"] or 0.0),
-                float(lot["pay_mult"] or 1.0),
-            ),
-        )
-        conn.execute("DELETE FROM market WHERE id = ?", (int(listing_id),))
-        conn.commit()
-
-    credit_limited_business("lim_market", commission)
-    return True, f"Куплено: <b>{lot['item_name']}</b> ({lot['rarity']}) за {price:,} ₽!"
-
-
-def count_business_owners(biz_key: str) -> int:
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM user_businesses WHERE biz_key = ?", (biz_key,)
-        ).fetchone()
-        return int(row["cnt"])
-
-
-def credit_limited_business(biz_key: str, amount: int):
-    if int(amount) <= 0:
-        return
-    with get_conn() as conn:
-        conn.execute(
-            "UPDATE user_businesses SET accrued = accrued + ? WHERE biz_key = ?",
-            (int(amount), biz_key),
-        )
-        conn.commit()
-
-
-def get_user_businesses(user_id: int) -> list[dict]:
-    now = time.time()
-    with get_conn() as conn:
-        rows = conn.execute(
-            "SELECT * FROM user_businesses WHERE user_id = ? ORDER BY id ASC", (int(user_id),)
-        ).fetchall()
-        result = []
-        for r in rows:
-            d = dict(r)
-            last_ts = float(d.get("last_collect_ts") or now)
-            hours = max(0.0, (now - last_ts) / 3600.0)
-            d["accrued"] = int(d.get("accrued") or 0) + int(hours * int(d.get("hourly_income") or 0))
-            result.append(d)
-        return result
-
-
-def buy_business(
-    user_id: int,
-    biz_key: str,
-    name: str,
-    price: int,
-    hourly: int,
-    currency: str = "rub",
-    limit: int | None = None,
-) -> tuple[bool, str]:
-    user = get_user(int(user_id))
-    cost = int(price)
-    if limit is not None and count_business_owners(biz_key) >= int(limit):
-        return False, f"Лимит на этот бизнес исчерпан ({int(limit)}/{int(limit)})!"
-    if currency == "rub" and int(user["rub"]) < cost:
-        return False, "Недостаточно рублей."
-    if currency == "usd" and int(user["usd"]) < cost:
-        return False, "Недостаточно долларов ($)."
-
-    with get_conn() as conn:
-        if currency == "rub":
-            conn.execute("UPDATE users SET rub = rub - ? WHERE user_id = ?", (cost, int(user_id)))
-        else:
-            conn.execute("UPDATE users SET usd = usd - ? WHERE user_id = ?", (cost, int(user_id)))
-        conn.execute(
-            """
-            INSERT INTO user_businesses (user_id, biz_key, name, hourly_income, accrued, last_collect_ts)
-            VALUES (?, ?, ?, ?, 0, ?)
-            """,
-            (int(user_id), biz_key, name, int(hourly), time.time()),
-        )
-        conn.commit()
-    return True, f"Ты купил бизнес <b>{name}</b>! Базовый доход: {int(hourly):,} ₽/час."
-
-
-def collect_businesses(user_id: int) -> int:
-    bizes = get_user_businesses(int(user_id))
-    total = sum(int(b["accrued"]) for b in bizes)
-    if total <= 0:
-        return 0
-    now = time.time()
-    with get_conn() as conn:
-        conn.execute(
-            "UPDATE user_businesses SET accrued = 0, last_collect_ts = ? WHERE user_id = ?",
-            (now, int(user_id)),
-        )
-        conn.execute("UPDATE users SET rub = rub + ? WHERE user_id = ?", (total, int(user_id)))
-        conn.commit()
-    return total
-
-
-def create_dice_room(creator_id: int, creator_name: str, bet: int, max_players: int) -> int:
-    clean_name = ((creator_name or "Игрок").strip() or "Игрок")[:20]
-    with get_conn() as conn:
-        cur = conn.execute(
-            """
-            INSERT INTO dice_rooms (creator_id, creator_name, bet, max_players, created_at)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (int(creator_id), clean_name, int(bet), int(max_players), time.time()),
-        )
-        room_id = int(cur.lastrowid)
-        conn.execute(
-            """
-            INSERT INTO dice_room_players (room_id, user_id, nickname, roll)
-            VALUES (?, ?, ?, NULL)
-            """,
-            (room_id, int(creator_id), clean_name),
-        )
-        conn.commit()
-        return room_id
-
-
-def get_dice_rooms(limit: int = 10) -> list[dict]:
-    with get_conn() as conn:
-        rows = conn.execute(
-            "SELECT * FROM dice_rooms ORDER BY id DESC LIMIT ?", (int(limit),)
-        ).fetchall()
-        result = []
-        for r in rows:
-            d = dict(r)
-            cnt_row = conn.execute(
-                "SELECT COUNT(*) AS cnt FROM dice_room_players WHERE room_id = ?", (d["id"],)
-            ).fetchone()
-            d["players_count"] = int(cnt_row["cnt"])
-            result.append(d)
-        return result
-
-
-def get_dice_room_details(room_id: int) -> tuple[dict | None, list[dict]]:
-    with get_conn() as conn:
-        room = conn.execute("SELECT * FROM dice_rooms WHERE id = ?", (int(room_id),)).fetchone()
-        if not room:
-            return None, []
-        players = conn.execute(
-            "SELECT * FROM dice_room_players WHERE room_id = ? ORDER BY rowid ASC", (int(room_id),)
-        ).fetchall()
-        return dict(room), [dict(p) for p in players]
-
-
-def join_dice_room(room_id: int, user_id: int, nickname: str) -> tuple[bool, str, list[dict]]:
-    room, players = get_dice_room_details(int(room_id))
-    if not room:
-        return False, "Комната не найдена.", []
-    if any(int(p["user_id"]) == int(user_id) for p in players):
-        return False, "Ты уже в этой комнате.", players
-    if len(players) >= int(room["max_players"]):
-        return False, "В комнате уже набрано максимум игроков.", players
-
-    clean_name = ((nickname or "Игрок").strip() or "Игрок")[:20]
-    with get_conn() as conn:
-        conn.execute(
-            """
-            INSERT INTO dice_room_players (room_id, user_id, nickname, roll)
-            VALUES (?, ?, ?, NULL)
-            """,
-            (int(room_id), int(user_id), clean_name),
-        )
-        conn.commit()
-    _, updated_players = get_dice_room_details(int(room_id))
-    return True, "OK", updated_players
-
-
-def set_dice_roll(room_id: int, user_id: int, roll: int) -> list[dict]:
-    with get_conn() as conn:
-        conn.execute(
-            "UPDATE dice_room_players SET roll = ? WHERE room_id = ? AND user_id = ?",
-            (int(roll), int(room_id), int(user_id)),
-        )
-        conn.commit()
-    _, players = get_dice_room_details(int(room_id))
-    return players
-
-
-def delete_dice_room(room_id: int):
-    with get_conn() as conn:
-        conn.execute("DELETE FROM dice_room_players WHERE room_id = ?", (int(room_id),))
-        conn.execute("DELETE FROM dice_rooms WHERE id = ?", (int(room_id),))
-        conn.commit()
-
-
-def get_stats() -> tuple[int, int, int]:
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT COUNT(*) AS u, COALESCE(SUM(rub), 0) AS r, COALESCE(SUM(usd), 0) AS d FROM users"
-        ).fetchone()
-        return int(row["u"]), int(row["r"]), int(row["d"])
+    async def settle_finished_auctions(self) -> None:
+        now = time.time()
+        async with self._lock:
+            async with aiosqlite.connect(self.db_path) as db:
+                db.row_factory = aiosqlite.Row
+                cur = await db.execute("SELECT * FROM auctions WHERE status = 'active' AND ends_at <= ?", (now,))
+                rows = await cur.fetchall()
+                for auc in rows:
+                    curr = auc["currency"]
+                    bal_field = "rub" if curr == "RUB" else "usd"
+                    winner_id = auc["highest_bidder_id"]
+                    if winner_id:
+                        cur_w = await db.execute("SELECT businesses_json FROM users WHERE user_id = ?", (winner_id,))
+                        w_row = await cur_w.fetchone()
+                        if w_row:
+                            w_biz = json.loads(w_row["businesses_json"] or "{}")
+                            w_biz[auc["biz_id"]] = int(w_biz.get(auc["biz_id"], 0)) + 1
+                            await db.execute(
+                                "UPDATE users SET businesses_json = ? WHERE user_id = ?",
+                                (json.dumps(w_biz, ensure_ascii=False), winner_id),
+                            )
+                        await db.execute(
+                            f"UPDATE users SET {bal_field} = {bal_field} + ? WHERE user_id = ?",
+                            (float(auc["current_bid"]), auc["seller_id"]),
+                        )
+                    else:
+                        # Никто не поставил — возвращаем бизнес продавцу
+                        cur_s = await db.execute("SELECT businesses_json FROM users WHERE user_id = ?", (auc["seller_id"],))
+                        s_row = await cur_s.fetchone()
+                        if s_row:
+                            s_biz = json.loads(s_row["businesses_json"] or "{}")
+                            s_biz[auc["biz_id"]] = int(s_biz.get(auc["biz_id"], 0)) + 1
+                            await db.execute(
+                                "UPDATE users SET businesses_json = ? WHERE user_id = ?",
+                                (json.dumps(s_biz, ensure_ascii=False), auc["seller_id"]),
+                            )
+                    await db.execute("UPDATE auctions SET status = 'closed' WHERE auction_id = ?", (auc["auction_id"],))
+                if rows:
+                    await db.commit()
