@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import random
@@ -493,7 +494,7 @@ BUSINESSES: Dict[str, dict] = {
         "limit": 1,
         "max_per_user": 1,
         "rating": 480,
-        "income_desc": "получает 5% от суммы каждой продажи лота на маркете",
+        "income_desc": "получает комиссию с продаж лотов на маркете",
     },
 }
 
@@ -544,6 +545,14 @@ class Database:
     def __init__(self, dsn: str = DATABASE_URL) -> None:
         self.dsn = dsn
         self._pool: Optional[asyncpg.Pool] = None
+        self._user_locks: Dict[int, asyncio.Lock] = {}
+
+    def _get_user_lock(self, user_id: int) -> asyncio.Lock:
+        lock = self._user_locks.get(user_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._user_locks[user_id] = lock
+        return lock
 
     async def get_pool(self) -> asyncpg.Pool:
         if not self.dsn:
@@ -615,6 +624,18 @@ class Database:
 
                 await conn.execute(
                     """
+                    CREATE TABLE IF NOT EXISTS stars_payments (
+                        charge_id TEXT PRIMARY KEY,
+                        user_id BIGINT NOT NULL,
+                        usd_amount DOUBLE PRECISION NOT NULL,
+                        stars_amount INTEGER NOT NULL,
+                        created_at DOUBLE PRECISION NOT NULL
+                    )
+                    """
+                )
+
+                await conn.execute(
+                    """
                     CREATE TABLE IF NOT EXISTS dice_rooms (
                         room_id SERIAL PRIMARY KEY,
                         creator_id BIGINT NOT NULL,
@@ -681,6 +702,38 @@ class Database:
 
         await self.seed_initial_limited_auctions()
 
+    async def is_stars_charge_processed(self, charge_id: str) -> bool:
+        if not charge_id:
+            return False
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            val = await conn.fetchval("SELECT 1 FROM stars_payments WHERE charge_id = $1", charge_id)
+            return bool(val)
+
+    async def record_stars_charge(
+        self,
+        charge_id: str,
+        user_id: int,
+        usd_amount: float,
+        stars_amount: int,
+    ) -> None:
+        if not charge_id:
+            return
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO stars_payments (charge_id, user_id, usd_amount, stars_amount, created_at)
+                VALUES ($1, $2, $3, $4, $5)
+                ON CONFLICT (charge_id) DO NOTHING
+                """,
+                charge_id,
+                int(user_id),
+                float(usd_amount),
+                int(stars_amount),
+                time.time(),
+            )
+
     async def seed_initial_limited_auctions(self) -> None:
         owned_or_sold: set[str] = set()
         pool = await self.get_pool()
@@ -742,7 +795,7 @@ class Database:
         if last_seen > 0 and 0 < (now - last_seen) <= 3600:
             added_online = int(now - last_seen)
 
-        xp = int(row["xp"] or 0)
+        xp = max(0, int(row["xp"] or 0))
         lvl = self._recalc_level_from_xp(xp)
         pass_until = float(row["pass_until"] or 0.0)
 
@@ -779,34 +832,35 @@ class Database:
     async def ensure_user(self, user_id: int, username: str, full_name: str) -> None:
         now = time.time()
         pool = await self.get_pool()
-        async with pool.acquire() as conn:
-            exists = await conn.fetchval("SELECT 1 FROM users WHERE user_id = $1", user_id)
-            if not exists:
-                await conn.execute(
-                    """
-                    INSERT INTO users (user_id, username, full_name, last_seen_ts, last_bank_ts)
-                    VALUES ($1, $2, $3, $4, $5)
-                    """,
-                    user_id,
-                    username,
-                    full_name or "Игрок",
-                    now,
-                    now,
-                )
-            else:
-                await conn.execute(
-                    """
-                    UPDATE users
-                    SET username = $1,
-                        full_name = CASE WHEN $2 != '' THEN $2 ELSE full_name END,
-                        last_seen_ts = $3
-                    WHERE user_id = $4
-                    """,
-                    username,
-                    full_name or "",
-                    now,
-                    user_id,
-                )
+        async with self._get_user_lock(user_id):
+            async with pool.acquire() as conn:
+                exists = await conn.fetchval("SELECT 1 FROM users WHERE user_id = $1", user_id)
+                if not exists:
+                    await conn.execute(
+                        """
+                        INSERT INTO users (user_id, username, full_name, last_seen_ts, last_bank_ts)
+                        VALUES ($1, $2, $3, $4, $5)
+                        """,
+                        user_id,
+                        username,
+                        full_name or "Игрок",
+                        now,
+                        now,
+                    )
+                else:
+                    await conn.execute(
+                        """
+                        UPDATE users
+                        SET username = $1,
+                            full_name = CASE WHEN $2 != '' THEN $2 ELSE full_name END,
+                            last_seen_ts = $3
+                        WHERE user_id = $4
+                        """,
+                        username,
+                        full_name or "",
+                        now,
+                        user_id,
+                    )
 
     async def get_user(self, user_id: int) -> Optional[dict]:
         pool = await self.get_pool()
@@ -823,69 +877,70 @@ class Database:
             return [self._row_to_user(r) for r in rows]
 
     async def save_user_fields(self, user_id: int, fields: dict) -> None:
-        user = await self.get_user(user_id)
-        if not user:
-            return
-        merged = dict(user)
-        merged.update(fields)
-        new_xp = int(merged["xp"])
-        new_lvl = self._recalc_level_from_xp(new_xp)
-
         pool = await self.get_pool()
-        async with pool.acquire() as conn:
-            await conn.execute(
-                """
-                UPDATE users SET
-                    level = $1,
-                    xp = $2,
-                    rub = $3,
-                    usd = $4,
-                    stars = $5,
-                    bank_rub = $6,
-                    last_bank_ts = $7,
-                    last_deposit_ts = $8,
-                    rookie_energy = $9,
-                    rookie_max_energy = $10,
-                    main_energy = $11,
-                    main_max_energy = $12,
-                    spent_energy = $13,
-                    online_seconds = $14,
-                    last_seen_ts = $15,
-                    pass_until = $16,
-                    active_job_id = $17,
-                    active_job_ends_at = $18,
-                    inventory_json = $19,
-                    cars_json = $20,
-                    houses_json = $21,
-                    businesses_json = $22,
-                    biz_levels_json = $23
-                WHERE user_id = $24
-                """,
-                new_lvl,
-                new_xp,
-                float(merged["rub"]),
-                float(merged["usd"]),
-                int(merged["stars"]),
-                float(merged["bank_rub"]),
-                float(merged["last_bank_ts"]),
-                float(merged["last_deposit_ts"]),
-                int(merged["rookie_energy"]),
-                int(merged["rookie_max_energy"]),
-                int(merged["main_energy"]),
-                int(merged["main_max_energy"]),
-                int(merged["spent_energy"]),
-                int(merged["online_seconds"]),
-                float(merged["last_seen_ts"]),
-                float(merged["pass_until"]),
-                str(merged["active_job_id"] or ""),
-                float(merged["active_job_ends_at"] or 0.0),
-                json.dumps(merged["inventory"] or {}, ensure_ascii=False),
-                json.dumps(merged["cars"] or [], ensure_ascii=False),
-                json.dumps(merged["houses"] or {}, ensure_ascii=False),
-                json.dumps(merged["businesses"] or {}, ensure_ascii=False),
-                json.dumps(merged["biz_levels"] or {}, ensure_ascii=False),
-                user_id,
-            )
+        async with self._get_user_lock(user_id):
+            user = await self.get_user(user_id)
+            if not user:
+                return
+            merged = dict(user)
+            merged.update(fields)
+            new_xp = max(0, int(merged["xp"]))
+            new_lvl = self._recalc_level_from_xp(new_xp)
+
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    UPDATE users SET
+                        level = $1,
+                        xp = $2,
+                        rub = $3,
+                        usd = $4,
+                        stars = $5,
+                        bank_rub = $6,
+                        last_bank_ts = $7,
+                        last_deposit_ts = $8,
+                        rookie_energy = $9,
+                        rookie_max_energy = $10,
+                        main_energy = $11,
+                        main_max_energy = $12,
+                        spent_energy = $13,
+                        online_seconds = $14,
+                        last_seen_ts = $15,
+                        pass_until = $16,
+                        active_job_id = $17,
+                        active_job_ends_at = $18,
+                        inventory_json = $19,
+                        cars_json = $20,
+                        houses_json = $21,
+                        businesses_json = $22,
+                        biz_levels_json = $23
+                    WHERE user_id = $24
+                    """,
+                    new_lvl,
+                    new_xp,
+                    float(merged["rub"]),
+                    float(merged["usd"]),
+                    int(merged["stars"]),
+                    float(merged["bank_rub"]),
+                    float(merged["last_bank_ts"]),
+                    float(merged["last_deposit_ts"]),
+                    int(merged["rookie_energy"]),
+                    int(merged["rookie_max_energy"]),
+                    int(merged["main_energy"]),
+                    int(merged["main_max_energy"]),
+                    int(merged["spent_energy"]),
+                    int(merged["online_seconds"]),
+                    float(merged["last_seen_ts"]),
+                    float(merged["pass_until"]),
+                    str(merged["active_job_id"] or ""),
+                    float(merged["active_job_ends_at"] or 0.0),
+                    json.dumps(merged["inventory"] or {}, ensure_ascii=False),
+                    json.dumps(merged["cars"] or [], ensure_ascii=False),
+                    json.dumps(merged["houses"] or {}, ensure_ascii=False),
+                    json.dumps(merged["businesses"] or {}, ensure_ascii=False),
+                    json.dumps(merged["biz_levels"] or {}, ensure_ascii=False),
+                    user_id,
+                )
 
     def calculate_rating(self, user: dict) -> int:
         pts = int(user.get("level", 1)) * 15
@@ -1345,12 +1400,14 @@ class Database:
                     inv[item_id] = int(inv.get(item_id, 0)) + qty
                     await self.save_user_fields(buyer_id, {"rub": round(float(buyer["rub"]) - price, 2), "inventory": inv})
 
-                await self.add_biz_treasury("biz_market", round(price * 0.05, 2))
+                seller = await self.get_user(seller_id) if seller_id > 0 else None
+                comm = 0.02 if (seller and seller.get("has_pass")) else 0.05
+                fee_rub = round(price * comm, 2)
+                payout = round(price - fee_rub, 2)
 
-                seller = await self.get_user(seller_id)
+                await self.add_biz_treasury("biz_market", fee_rub)
+
                 if seller:
-                    comm = 0.02 if seller["has_pass"] else 0.05
-                    payout = round(price * (1.0 - comm), 2)
                     await self.save_user_fields(seller_id, {"rub": round(float(seller["rub"]) + payout, 2)})
 
                 await conn.execute("DELETE FROM market_listings WHERE listing_id = $1", listing_id)
@@ -1666,7 +1723,11 @@ class Database:
             return
         if item_id in BUSINESSES:
             biz_map = dict(seller.get("businesses") or {})
-            biz_map[item_id] = int(biz_map.get(item_id, 0)) + 1
+            bcfg = BUSINESSES[item_id]
+            if bcfg.get("limited"):
+                biz_map[item_id] = 1
+            else:
+                biz_map[item_id] = int(biz_map.get(item_id, 0)) + 1
             await self.save_user_fields(seller_id, {"businesses": biz_map})
         else:
             inv = dict(seller.get("inventory") or {})
@@ -1686,8 +1747,19 @@ class Database:
             if winner and item_id:
                 if item_id in BUSINESSES:
                     biz_map = dict(winner.get("businesses") or {})
-                    biz_map[item_id] = int(biz_map.get(item_id, 0)) + 1
-                    await self.save_user_fields(winner_id, {"businesses": biz_map})
+                    bcfg = BUSINESSES[item_id]
+                    if bcfg.get("limited"):
+                        if int(biz_map.get(item_id, 0)) < 1:
+                            biz_map[item_id] = 1
+                        else:
+                            # На случай если у победителя уже есть лимит-бизнес, возвращаем ставку
+                            await self.save_user_fields(winner_id, {bal_field: round(float(winner[bal_field]) + final_bid, 2)})
+                            return
+                    else:
+                        biz_map[item_id] = int(biz_map.get(item_id, 0)) + 1
+                    levels_map = dict(winner.get("biz_levels") or {})
+                    levels_map.setdefault(item_id, 1)
+                    await self.save_user_fields(winner_id, {"businesses": biz_map, "biz_levels": levels_map})
                 else:
                     inv = dict(winner.get("inventory") or {})
                     inv[item_id] = int(inv.get(item_id, 0)) + 1
