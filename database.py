@@ -1,4 +1,3 @@
-import asyncio
 import json
 import os
 import random
@@ -53,7 +52,7 @@ MONTH_PASS_PRICE_USD = 250.0
 MONTH_PASS_DURATION_SEC = 30 * 86400
 MYTHIC_SHOP_PRICE_USD = 300.0
 
-# Крафт: Мифик 0.01%, Лего 1%, Ничего 10%, остальные редкости распределены красиво
+# Крафт: Мифик 0.01%, Лего 1%, Ничего 10% (5% с пропуском), остальные редкости распределены красиво
 CRAFT_NOTHING_CHANCE_PCT = 10.0
 CRAFT_PASS_NOTHING_CHANCE_PCT = 5.0
 MYTHIC_DROP_CHANCE_PCT = 0.01
@@ -131,7 +130,6 @@ LEVEL_XP_THRESHOLDS: Dict[int, int] = {
     20: 23000,
 }
 
-# Асимметричные сетки кнопок для разных разделов (не однострочные и не двухстрочные)
 MAIN_MENU_LAYOUT: List[List[str]] = [
     ["👤 Профиль"],
     ["💼 Работы", "🔨 Крафт", "🛒 Магазин"],
@@ -142,7 +140,6 @@ MAIN_MENU_LAYOUT: List[List[str]] = [
 
 CRAFT_GRID_PATTERN: List[int] = [3, 2, 3, 2]
 
-# Ресурсы: 3 базовых (Шахта, Завод, Ферма) + продвинутые
 RESOURCES: Dict[str, Dict[str, Any]] = {
     "res_ore": {
         "id": "res_ore",
@@ -188,7 +185,6 @@ RESOURCES: Dict[str, Dict[str, Any]] = {
     },
 }
 
-# Работы: сначала основные (Шахта, Завод, Ферма), затем 6 продвинутых
 JOBS: Dict[str, Dict[str, Any]] = {
     "job_mine": {
         "id": "job_mine",
@@ -355,10 +351,7 @@ JOBS: Dict[str, Dict[str, Any]] = {
 }
 
 JOB_EMOJI: Dict[str, str] = {jid: j["emoji"] for jid, j in JOBS.items()}
-
-CRAFTABLE_JOBS: Dict[str, str] = {
-    jid: j["name"] for jid, j in JOBS.items()
-}
+CRAFTABLE_JOBS: Dict[str, str] = {jid: j["name"] for jid, j in JOBS.items()}
 
 JOB_CRAFT_RECIPES: Dict[str, Dict[str, int]] = {
     "job_mine": {"res_ore": 1, "res_parts": 1, "res_crop": 1},
@@ -595,8 +588,6 @@ HOUSES: Dict[str, Dict[str, Any]] = {
     },
 }
 
-# Обычные бизнесы (в магазине): Ларёк рядом с домом, Магазин 24/7, Кафе
-# Лимитированные бизнесы (на аукционе): Банк, Казино, Маркет + 6 продвинутых работ
 BUSINESSES: Dict[str, Dict[str, Any]] = {
     "biz_stall": {
         "id": "biz_stall",
@@ -1354,8 +1345,6 @@ class Database:
             f"✨ Получено опыта: <b>+{xp_gain} XP</b>{dropped_text}{lvl_line}"
         )
 
-    # ---------- Маркет ----------
-
     async def count_user_market_lots(self, user_id: int) -> int:
         pool = await self.get_pool()
         async with pool.acquire() as conn:
@@ -1554,8 +1543,6 @@ class Database:
             f"🏛 Комиссия маркета (5%): <b>{fee:,.2f} ₽</b>."
         )
 
-    # ---------- Аренда ----------
-
     async def create_rental(self, owner_id: int, item_id: str, price_per_hour_rub: float, duration_hours: int) -> Tuple[bool, str]:
         if price_per_hour_rub <= 0:
             return False, "❌ Цена за час должна быть больше 0."
@@ -1704,8 +1691,6 @@ class Database:
 
                     await conn.execute("UPDATE rentals SET status = 'finished' WHERE rental_id = $1", r["rental_id"])
 
-    # ---------- Аукцион (2 дня, только часы, без продления при перебиве, шаг +10%, точность до мс) ----------
-
     async def create_auction_lot(
         self,
         seller_id: int,
@@ -1827,7 +1812,6 @@ class Database:
                 if float(bidder[bal_field]) < amount:
                     return False, f"❌ Недостаточно средств на балансе (нужно <b>{amount:,.2f} {sym}</b>).", None, None
 
-                # Возвращаем предыдущую ставку прошлому лидеру
                 if prev_bidder_id is not None and cur_bid > 0:
                     prev_row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", prev_bidder_id)
                     if prev_row:
@@ -1842,7 +1826,6 @@ class Database:
                     amount,
                     bidder_id,
                 )
-                # Время окончания аукциона НЕ продлевается при перебиве
                 await conn.execute(
                     """
                     UPDATE auctions
@@ -1956,8 +1939,6 @@ class Database:
                         )
 
         return notifications
-
-    # ---------- Кости онлайн ----------
 
     async def create_dice_room(self, creator_id: int, bet_rub: float, max_seats: int) -> Tuple[bool, str, Optional[int]]:
         if bet_rub <= 0:
@@ -2087,8 +2068,6 @@ class Database:
 
         lines.append(f"💵 Выигрыш победителя(ей): <b>+{each_win:,.2f} ₽</b>")
         return "\n".join(lines), players
-
-    # ---------- Telegram Stars (XTR) ----------
 
     async def is_stars_charge_processed(self, charge_id: str) -> bool:
         pool = await self.get_pool()
