@@ -5,7 +5,6 @@ import random
 import time
 from typing import Dict, List, Optional
 
-import aiosqlite
 from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
@@ -129,12 +128,6 @@ def is_admin(user_id: Optional[int]) -> bool:
 
 
 def main_reply_kb(user_id: Optional[int] = None) -> ReplyKeyboardMarkup:
-    # 1-я линия: Профиль | Работы
-    # 2-я линия: Крафт | Магазин
-    # 3-я линия: Кейсы | Маркет
-    # 4-я линия: Казино
-    # 5-я линия: Аукцион | Бизнесы
-    # 6-я линия: Рейтинги | Гайды
     rows: List[List[KeyboardButton]] = [
         [KeyboardButton(text="👤 Профиль"), KeyboardButton(text="💼 Работы")],
         [KeyboardButton(text="🔨 Крафт"), KeyboardButton(text="🛒 Магазин")],
@@ -1195,10 +1188,9 @@ async def cb_bj_stand(cb: CallbackQuery) -> None:
 
 @dp.callback_query(F.data == "cas:dice_menu")
 async def cb_dice_menu(cb: CallbackQuery) -> None:
-    async with aiosqlite.connect(db.db_path) as conn:
-        conn.row_factory = aiosqlite.Row
-        cur = await conn.execute("SELECT * FROM dice_rooms WHERE status = 'open' ORDER BY room_id DESC LIMIT 10")
-        rooms = await cur.fetchall()
+    pool = await db.get_pool()
+    async with pool.acquire() as conn:
+        rooms = await conn.fetch("SELECT * FROM dice_rooms WHERE status = 'open' ORDER BY room_id DESC LIMIT 10")
 
     lines = [
         "🎲 <b>Кости онлайн (только живые игроки)</b>",
@@ -1566,10 +1558,9 @@ async def cb_hub_root(cb: CallbackQuery, state: FSMContext) -> None:
 @dp.callback_query(F.data == "hub:market_list")
 async def cb_hub_market_list(cb: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
-    async with aiosqlite.connect(db.db_path) as conn:
-        conn.row_factory = aiosqlite.Row
-        cur = await conn.execute("SELECT * FROM market_listings ORDER BY listing_id DESC LIMIT 10")
-        lots = await cur.fetchall()
+    pool = await db.get_pool()
+    async with pool.acquire() as conn:
+        lots = await conn.fetch("SELECT * FROM market_listings ORDER BY listing_id DESC LIMIT 10")
     lines = ["🛍 <b>Маркет игроков</b>", "━━━━━━━━━━━━━━━━━━━━\n"]
     rows: List[List[InlineKeyboardButton]] = []
     if not lots:
@@ -1811,10 +1802,9 @@ async def cb_buyer_sell_res(cb: CallbackQuery) -> None:
 async def cb_hub_rentals(cb: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     await db.process_expired_rentals()
-    async with aiosqlite.connect(db.db_path) as conn:
-        conn.row_factory = aiosqlite.Row
-        cur = await conn.execute("SELECT * FROM rentals WHERE status = 'open' ORDER BY rental_id DESC LIMIT 10")
-        open_list = await cur.fetchall()
+    pool = await db.get_pool()
+    async with pool.acquire() as conn:
+        open_list = await conn.fetch("SELECT * FROM rentals WHERE status = 'open' ORDER BY rental_id DESC LIMIT 10")
     lines = [
         "⏳ <b>Аренда крафт-предметов</b>",
         "━━━━━━━━━━━━━━━━━━━━",
@@ -2190,16 +2180,14 @@ async def _push_auction_notifications(bot: Bot, notes: List[Dict[str, object]]) 
 
 
 async def build_auction_text_and_kb() -> tuple[str, InlineKeyboardMarkup, List[Dict[str, object]]]:
-    notes = await db.tick_auctions()
     await db.process_daily_bank_treasury()
     now = time.time()
 
-    async with aiosqlite.connect(db.db_path) as conn:
-        conn.row_factory = aiosqlite.Row
-        cur = await conn.execute(
+    pool = await db.get_pool()
+    async with pool.acquire() as conn:
+        lots = await conn.fetch(
             "SELECT * FROM auctions WHERE status IN ('waiting_24h', 'bidding_30m', 'outbid_2m') ORDER BY auction_id ASC LIMIT 15"
         )
-        lots = await cur.fetchall()
 
     lines = [
         "🏛 <b>Аукцион (лимит-бизнесы и крафт-предметы)</b>",
@@ -2236,7 +2224,7 @@ async def build_auction_text_and_kb() -> tuple[str, InlineKeyboardMarkup, List[D
         [InlineKeyboardButton(text="🔄 Обновить список лотов", callback_data="auc:open_menu")],
         [InlineKeyboardButton(text="🏠 В главное меню", callback_data="jobs:close")],
     ])
-    return "\n".join(lines), kb, notes
+    return "\n".join(lines), kb, []
 
 
 @dp.message(F.text == "🏛 Аукцион")
@@ -2258,10 +2246,9 @@ async def cb_auc_open_menu(cb: CallbackQuery, state: FSMContext) -> None:
 @dp.callback_query(F.data == "auc:bid_lots")
 async def cb_auc_bid_lots(cb: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
-    async with aiosqlite.connect(db.db_path) as conn:
-        conn.row_factory = aiosqlite.Row
-        cur = await conn.execute("SELECT * FROM auctions WHERE status IN ('bidding_30m', 'outbid_2m') ORDER BY auction_id ASC LIMIT 10")
-        active = await cur.fetchall()
+    pool = await db.get_pool()
+    async with pool.acquire() as conn:
+        active = await conn.fetch("SELECT * FROM auctions WHERE status IN ('bidding_30m', 'outbid_2m') ORDER BY auction_id ASC LIMIT 10")
 
     if not active:
         await send_fast(
@@ -2285,10 +2272,9 @@ async def cb_auc_bid_lots(cb: CallbackQuery, state: FSMContext) -> None:
 @dp.callback_query(F.data.startswith("auc:pick_lot:"))
 async def cb_auc_pick_lot(cb: CallbackQuery, state: FSMContext) -> None:
     aid = int(cb.data.split(":", 2)[2])
-    async with aiosqlite.connect(db.db_path) as conn:
-        conn.row_factory = aiosqlite.Row
-        cur = await conn.execute("SELECT * FROM auctions WHERE auction_id = ?", (aid,))
-        auc = await cur.fetchone()
+    pool = await db.get_pool()
+    async with pool.acquire() as conn:
+        auc = await conn.fetchrow("SELECT * FROM auctions WHERE auction_id = $1", aid)
     if not auc:
         return
     sym = "₽" if auc["currency"] == "RUB" else "$"
