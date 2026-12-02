@@ -147,15 +147,6 @@ def main_reply_kb(user_id: Optional[int] = None) -> ReplyKeyboardMarkup:
             KeyboardButton(text="🏆 Рейтинги"),
             KeyboardButton(text="ℹ️ Информация"),
         ],
-    if is_admin(user_id):
-        rows.append([KeyboardButton(text="🛠 Админка")])
-
-    return ReplyKeyboardMarkup(
-        keyboard=rows,
-        resize_keyboard=True,
-        input_field_placeholder="Выберите раздел...",
-    )
-
     ]
     if is_admin(user_id):
         rows.append([KeyboardButton(text="🛠 Админка")])
@@ -165,6 +156,7 @@ def main_reply_kb(user_id: Optional[int] = None) -> ReplyKeyboardMarkup:
         resize_keyboard=True,
         input_field_placeholder="Выберите раздел...",
     )
+
 
 
 async def send_fast(
