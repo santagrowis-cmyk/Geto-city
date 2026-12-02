@@ -43,7 +43,7 @@ from database import (
     make_job_craft_id,
 )
 
-BOT_TOKEN = os.getenv("BOT_TOKEN", "9178367096:AAGYOf4PUL2I4kStHwE7wFks4AEALIPnLVw")
+BOT_TOKEN = (os.getenv("BOT_TOKEN") or "").strip()
 ADMIN_IDS = {8850597544} | {
     int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip().isdigit()
 }
@@ -465,7 +465,7 @@ def build_craft_menu_text_and_kb(user: dict) -> tuple[str, InlineKeyboardMarkup]
 
     lines = [
         "🔨 <b>Крафт на работу (5 редкостей)</b>",
-        f"Выберите работу, для которой хотите скрафтить предмет. Выпадение редкости — <b>рандомное</b>.\n",
+        "Выберите работу, для которой хотите скрафтить предмет. Выпадение редкости — <b>рандомное</b>.\n",
         f"📦 Цена попытки: <b>{cost_str}</b>",
         f"🎲 Шансы редкостей: {chances_str}\n",
         "Доступные работы: <b>Строитель</b>, <b>Дальнобойщик</b>, <b>Инкассатор</b>, <b>Автомеханик</b>, <b>Дилер</b>, <b>Хакер</b>.",
@@ -1439,6 +1439,8 @@ async def msg_adm_give_other(message: Message, state: FSMContext) -> None:
 
 
 async def main() -> None:
+    if not BOT_TOKEN:
+        raise RuntimeError("Не задана переменная окружения BOT_TOKEN!")
     await db.init()
     bot = Bot(token=BOT_TOKEN)
     await dp.start_polling(bot)
