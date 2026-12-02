@@ -4,9 +4,14 @@ import random
 import time
 from typing import Dict, List, Optional, Tuple
 
-import aiosqlite
+import asyncpg
 
-DB_PATH = os.getenv("DB_PATH", "game_bot.db")
+DEFAULT_DATABASE_URL = (
+    "postgresql://neondb_owner:npg_ocRy9jUD7HVW@"
+    "ep-muddy-dew-bhg8kmsf-pooler.c-10.eu-central-1.aws.neon.tech/"
+    "neondb?sslmode=require&channel_binding=require"
+)
+DATABASE_URL = (os.getenv("DATABASE_URL") or DEFAULT_DATABASE_URL).strip()
 
 RUB_PER_USD = 100.0
 STARS_PER_USD = 50.0
@@ -514,36 +519,69 @@ def get_all_items_catalog() -> Dict[str, dict]:
     return cat
 
 
+def _parse_json_dict(val: object) -> dict:
+    if isinstance(val, dict):
+        return dict(val)
+    if isinstance(val, str) and val.strip():
+        try:
+            parsed = json.loads(val)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
+    return {}
+
+
+def _parse_json_list(val: object) -> list:
+    if isinstance(val, list):
+        return list(val)
+    if isinstance(val, str) and val.strip():
+        try:
+            parsed = json.loads(val)
+            if isinstance(parsed, list):
+                return parsed
+        except Exception:
+            pass
+    return []
+
+
 class Database:
-    def __init__(self, db_path: str = DB_PATH) -> None:
-        self.db_path = db_path
+    def __init__(self, dsn: str = DATABASE_URL) -> None:
+        self.dsn = dsn
+        self._pool: Optional[asyncpg.Pool] = None
+
+    async def get_pool(self) -> asyncpg.Pool:
+        if self._pool is None:
+            self._pool = await asyncpg.create_pool(dsn=self.dsn, min_size=1, max_size=10)
+        return self._pool
 
     async def init(self) -> None:
-        async with aiosqlite.connect(self.db_path) as conn:
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
             await conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS users (
-                    user_id INTEGER PRIMARY KEY,
+                    user_id BIGINT PRIMARY KEY,
                     username TEXT DEFAULT '',
                     full_name TEXT DEFAULT 'Игрок',
                     level INTEGER DEFAULT 1,
                     xp INTEGER DEFAULT 0,
-                    rub REAL DEFAULT 15000.0,
-                    usd REAL DEFAULT 10.0,
+                    rub DOUBLE PRECISION DEFAULT 15000.0,
+                    usd DOUBLE PRECISION DEFAULT 10.0,
                     stars INTEGER DEFAULT 20,
-                    bank_rub REAL DEFAULT 0.0,
-                    last_bank_ts REAL DEFAULT 0.0,
-                    last_deposit_ts REAL DEFAULT 0.0,
+                    bank_rub DOUBLE PRECISION DEFAULT 0.0,
+                    last_bank_ts DOUBLE PRECISION DEFAULT 0.0,
+                    last_deposit_ts DOUBLE PRECISION DEFAULT 0.0,
                     rookie_energy INTEGER DEFAULT 100,
                     rookie_max_energy INTEGER DEFAULT 100,
                     main_energy INTEGER DEFAULT 100,
                     main_max_energy INTEGER DEFAULT 100,
                     spent_energy INTEGER DEFAULT 0,
-                    online_seconds INTEGER DEFAULT 0,
-                    last_seen_ts REAL DEFAULT 0.0,
-                    pass_until REAL DEFAULT 0.0,
+                    online_seconds BIGINT DEFAULT 0,
+                    last_seen_ts DOUBLE PRECISION DEFAULT 0.0,
+                    pass_until DOUBLE PRECISION DEFAULT 0.0,
                     active_job_id TEXT DEFAULT '',
-                    active_job_ends_at REAL DEFAULT 0.0,
+                    active_job_ends_at DOUBLE PRECISION DEFAULT 0.0,
                     inventory_json TEXT DEFAULT '{}',
                     cars_json TEXT DEFAULT '[]',
                     houses_json TEXT DEFAULT '{}',
@@ -552,43 +590,41 @@ class Database:
                 )
                 """
             )
-
-            cur = await conn.execute("PRAGMA table_info(users)")
-            cols = {row[1] for row in await cur.fetchall()}
-            if "biz_levels_json" not in cols:
-                await conn.execute("ALTER TABLE users ADD COLUMN biz_levels_json TEXT DEFAULT '{}'")
+            await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS biz_levels_json TEXT DEFAULT '{}'")
 
             await conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS biz_treasury (
                     biz_id TEXT PRIMARY KEY,
-                    balance_rub REAL DEFAULT 0.0,
-                    last_daily_ts REAL DEFAULT 0.0
+                    balance_rub DOUBLE PRECISION DEFAULT 0.0,
+                    last_daily_ts DOUBLE PRECISION DEFAULT 0.0
                 )
                 """
             )
-            tcur = await conn.execute("PRAGMA table_info(biz_treasury)")
-            tcols = {row[1] for row in await tcur.fetchall()}
-            if "last_daily_ts" not in tcols:
-                await conn.execute("ALTER TABLE biz_treasury ADD COLUMN last_daily_ts REAL DEFAULT 0.0")
+            await conn.execute("ALTER TABLE biz_treasury ADD COLUMN IF NOT EXISTS last_daily_ts DOUBLE PRECISION DEFAULT 0.0")
 
             now = time.time()
             for bid in LIMITED_BIZ_IDS:
                 await conn.execute(
-                    "INSERT OR IGNORE INTO biz_treasury (biz_id, balance_rub, last_daily_ts) VALUES (?, 0.0, ?)",
-                    (bid, now),
+                    """
+                    INSERT INTO biz_treasury (biz_id, balance_rub, last_daily_ts)
+                    VALUES ($1, 0.0, $2)
+                    ON CONFLICT (biz_id) DO NOTHING
+                    """,
+                    bid,
+                    now,
                 )
 
             await conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS dice_rooms (
-                    room_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    creator_id INTEGER NOT NULL,
-                    bet_rub REAL NOT NULL,
+                    room_id SERIAL PRIMARY KEY,
+                    creator_id BIGINT NOT NULL,
+                    bet_rub DOUBLE PRECISION NOT NULL,
                     max_seats INTEGER NOT NULL,
                     players_json TEXT NOT NULL,
                     status TEXT DEFAULT 'open',
-                    created_at REAL NOT NULL
+                    created_at DOUBLE PRECISION NOT NULL
                 )
                 """
             )
@@ -596,13 +632,13 @@ class Database:
             await conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS market_listings (
-                    listing_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    seller_id INTEGER NOT NULL,
+                    listing_id SERIAL PRIMARY KEY,
+                    seller_id BIGINT NOT NULL,
                     item_id TEXT NOT NULL,
                     item_name TEXT NOT NULL,
                     qty INTEGER NOT NULL,
-                    price_rub REAL NOT NULL,
-                    created_at REAL NOT NULL
+                    price_rub DOUBLE PRECISION NOT NULL,
+                    created_at DOUBLE PRECISION NOT NULL
                 )
                 """
             )
@@ -610,16 +646,16 @@ class Database:
             await conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS rentals (
-                    rental_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    owner_id INTEGER NOT NULL,
-                    borrower_id INTEGER DEFAULT 0,
+                    rental_id SERIAL PRIMARY KEY,
+                    owner_id BIGINT NOT NULL,
+                    borrower_id BIGINT DEFAULT 0,
                     item_id TEXT NOT NULL,
                     item_name TEXT NOT NULL,
-                    price_per_hour_rub REAL NOT NULL,
+                    price_per_hour_rub DOUBLE PRECISION NOT NULL,
                     duration_hours INTEGER NOT NULL,
                     status TEXT DEFAULT 'open',
-                    ends_at REAL DEFAULT 0.0,
-                    created_at REAL NOT NULL
+                    ends_at DOUBLE PRECISION DEFAULT 0.0,
+                    created_at DOUBLE PRECISION NOT NULL
                 )
                 """
             )
@@ -627,29 +663,27 @@ class Database:
             await conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS auctions (
-                    auction_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    seller_id INTEGER NOT NULL,
+                    auction_id SERIAL PRIMARY KEY,
+                    seller_id BIGINT NOT NULL,
                     item_id TEXT NOT NULL,
                     biz_name TEXT NOT NULL,
                     currency TEXT NOT NULL,
-                    start_price REAL NOT NULL,
-                    min_price REAL NOT NULL,
-                    current_bid REAL DEFAULT 0.0,
-                    highest_bidder_id INTEGER DEFAULT 0,
+                    start_price DOUBLE PRECISION NOT NULL,
+                    min_price DOUBLE PRECISION NOT NULL,
+                    current_bid DOUBLE PRECISION DEFAULT 0.0,
+                    highest_bidder_id BIGINT DEFAULT 0,
                     status TEXT DEFAULT 'waiting_24h',
-                    created_at REAL NOT NULL,
-                    bidding_starts_at REAL NOT NULL,
-                    bidding_ends_at REAL NOT NULL,
-                    last_bid_at REAL DEFAULT 0.0
+                    created_at DOUBLE PRECISION NOT NULL,
+                    bidding_starts_at DOUBLE PRECISION NOT NULL,
+                    bidding_ends_at DOUBLE PRECISION NOT NULL,
+                    last_bid_at DOUBLE PRECISION DEFAULT 0.0
                 )
                 """
             )
-            await conn.commit()
 
         await self.seed_initial_limited_auctions()
 
     async def seed_initial_limited_auctions(self) -> None:
-        """Сразу выставляет на аукцион свободные лимит-бизнесы со статусом waiting_24h (ожидание 24 часа)."""
         users = await self.get_all_users()
         owned_or_sold: set[str] = set()
         for u in users:
@@ -657,18 +691,19 @@ class Database:
                 if int(cnt) > 0 and bid in LIMITED_BIZ_IDS:
                     owned_or_sold.add(bid)
 
-        async with aiosqlite.connect(self.db_path) as conn:
-            cur = await conn.execute(
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
                 """
                 SELECT DISTINCT item_id FROM auctions
-                WHERE item_id IN ({})
+                WHERE item_id = ANY($1::text[])
                 AND status IN ('waiting_24h', 'bidding_30m', 'outbid_2m', 'finished')
-                """.format(",".join("?" for _ in LIMITED_BIZ_IDS)),
+                """,
                 LIMITED_BIZ_IDS,
             )
-            for row in await cur.fetchall():
-                if row and row[0]:
-                    owned_or_sold.add(str(row[0]))
+            for row in rows:
+                if row["item_id"]:
+                    owned_or_sold.add(str(row["item_id"]))
 
             now = time.time()
             starts_at = now + AUCTION_WAIT_SEC
@@ -684,11 +719,16 @@ class Database:
                     INSERT INTO auctions (
                         seller_id, item_id, biz_name, currency, start_price, min_price,
                         current_bid, highest_bidder_id, status, created_at, bidding_starts_at, bidding_ends_at, last_bid_at
-                    ) VALUES (0, ?, ?, 'RUB', ?, ?, 0.0, 0, 'waiting_24h', ?, ?, ?, 0.0)
+                    ) VALUES (0, $1, $2, 'RUB', $3, $4, 0.0, 0, 'waiting_24h', $5, $6, $7, 0.0)
                     """,
-                    (bid, f"{b['emoji']} {b['name']}", min_p, min_p, now, starts_at, ends_at),
+                    bid,
+                    f"{b['emoji']} {b['name']}",
+                    min_p,
+                    min_p,
+                    now,
+                    starts_at,
+                    ends_at,
                 )
-            await conn.commit()
 
     def _recalc_level_from_xp(self, xp: int) -> int:
         lvl = 1
@@ -697,7 +737,7 @@ class Database:
                 lvl = l_num
         return min(MAX_LEVEL, lvl)
 
-    def _row_to_user(self, row: aiosqlite.Row) -> dict:
+    def _row_to_user(self, row: asyncpg.Record) -> dict:
         now = time.time()
         last_seen = float(row["last_seen_ts"] or 0.0)
         added_online = 0
@@ -731,51 +771,57 @@ class Database:
             "has_pass": pass_until > now,
             "active_job_id": str(row["active_job_id"] or ""),
             "active_job_ends_at": float(row["active_job_ends_at"] or 0.0),
-            "inventory": json.loads(row["inventory_json"] or "{}"),
-            "cars": json.loads(row["cars_json"] or "[]"),
-            "houses": json.loads(row["houses_json"] or "{}"),
-            "businesses": json.loads(row["businesses_json"] or "{}"),
-            "biz_levels": json.loads(row["biz_levels_json"] or "{}"),
+            "inventory": _parse_json_dict(row["inventory_json"]),
+            "cars": _parse_json_list(row["cars_json"]),
+            "houses": _parse_json_dict(row["houses_json"]),
+            "businesses": _parse_json_dict(row["businesses_json"]),
+            "biz_levels": _parse_json_dict(row["biz_levels_json"]),
         }
 
     async def ensure_user(self, user_id: int, username: str, full_name: str) -> None:
         now = time.time()
-        async with aiosqlite.connect(self.db_path) as conn:
-            cur = await conn.execute("SELECT user_id FROM users WHERE user_id = ?", (user_id,))
-            exists = await cur.fetchone()
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            exists = await conn.fetchval("SELECT 1 FROM users WHERE user_id = $1", user_id)
             if not exists:
                 await conn.execute(
                     """
                     INSERT INTO users (user_id, username, full_name, last_seen_ts, last_bank_ts)
-                    VALUES (?, ?, ?, ?, ?)
+                    VALUES ($1, $2, $3, $4, $5)
                     """,
-                    (user_id, username, full_name or "Игрок", now, now),
+                    user_id,
+                    username,
+                    full_name or "Игрок",
+                    now,
+                    now,
                 )
             else:
                 await conn.execute(
                     """
                     UPDATE users
-                    SET username = ?, full_name = CASE WHEN ? != '' THEN ? ELSE full_name END, last_seen_ts = ?
-                    WHERE user_id = ?
+                    SET username = $1,
+                        full_name = CASE WHEN $2 != '' THEN $2 ELSE full_name END,
+                        last_seen_ts = $3
+                    WHERE user_id = $4
                     """,
-                    (username, full_name or "", full_name or "", now, user_id),
+                    username,
+                    full_name or "",
+                    now,
+                    user_id,
                 )
-            await conn.commit()
 
     async def get_user(self, user_id: int) -> Optional[dict]:
-        async with aiosqlite.connect(self.db_path) as conn:
-            conn.row_factory = aiosqlite.Row
-            cur = await conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
-            row = await cur.fetchone()
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1", user_id)
             if not row:
                 return None
             return self._row_to_user(row)
 
     async def get_all_users(self) -> List[dict]:
-        async with aiosqlite.connect(self.db_path) as conn:
-            conn.row_factory = aiosqlite.Row
-            cur = await conn.execute("SELECT * FROM users")
-            rows = await cur.fetchall()
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch("SELECT * FROM users")
             return [self._row_to_user(r) for r in rows]
 
     async def save_user_fields(self, user_id: int, fields: dict) -> None:
@@ -787,63 +833,61 @@ class Database:
         new_xp = int(merged["xp"])
         new_lvl = self._recalc_level_from_xp(new_xp)
 
-        async with aiosqlite.connect(self.db_path) as conn:
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
             await conn.execute(
                 """
                 UPDATE users SET
-                    level = ?,
-                    xp = ?,
-                    rub = ?,
-                    usd = ?,
-                    stars = ?,
-                    bank_rub = ?,
-                    last_bank_ts = ?,
-                    last_deposit_ts = ?,
-                    rookie_energy = ?,
-                    rookie_max_energy = ?,
-                    main_energy = ?,
-                    main_max_energy = ?,
-                    spent_energy = ?,
-                    online_seconds = ?,
-                    last_seen_ts = ?,
-                    pass_until = ?,
-                    active_job_id = ?,
-                    active_job_ends_at = ?,
-                    inventory_json = ?,
-                    cars_json = ?,
-                    houses_json = ?,
-                    businesses_json = ?,
-                    biz_levels_json = ?
-                WHERE user_id = ?
+                    level = $1,
+                    xp = $2,
+                    rub = $3,
+                    usd = $4,
+                    stars = $5,
+                    bank_rub = $6,
+                    last_bank_ts = $7,
+                    last_deposit_ts = $8,
+                    rookie_energy = $9,
+                    rookie_max_energy = $10,
+                    main_energy = $11,
+                    main_max_energy = $12,
+                    spent_energy = $13,
+                    online_seconds = $14,
+                    last_seen_ts = $15,
+                    pass_until = $16,
+                    active_job_id = $17,
+                    active_job_ends_at = $18,
+                    inventory_json = $19,
+                    cars_json = $20,
+                    houses_json = $21,
+                    businesses_json = $22,
+                    biz_levels_json = $23
+                WHERE user_id = $24
                 """,
-                (
-                    new_lvl,
-                    new_xp,
-                    float(merged["rub"]),
-                    float(merged["usd"]),
-                    int(merged["stars"]),
-                    float(merged["bank_rub"]),
-                    float(merged["last_bank_ts"]),
-                    float(merged["last_deposit_ts"]),
-                    int(merged["rookie_energy"]),
-                    int(merged["rookie_max_energy"]),
-                    int(merged["main_energy"]),
-                    int(merged["main_max_energy"]),
-                    int(merged["spent_energy"]),
-                    int(merged["online_seconds"]),
-                    float(merged["last_seen_ts"]),
-                    float(merged["pass_until"]),
-                    str(merged["active_job_id"] or ""),
-                    float(merged["active_job_ends_at"] or 0.0),
-                    json.dumps(merged["inventory"] or {}, ensure_ascii=False),
-                    json.dumps(merged["cars"] or [], ensure_ascii=False),
-                    json.dumps(merged["houses"] or {}, ensure_ascii=False),
-                    json.dumps(merged["businesses"] or {}, ensure_ascii=False),
-                    json.dumps(merged["biz_levels"] or {}, ensure_ascii=False),
-                    user_id,
-                ),
+                new_lvl,
+                new_xp,
+                float(merged["rub"]),
+                float(merged["usd"]),
+                int(merged["stars"]),
+                float(merged["bank_rub"]),
+                float(merged["last_bank_ts"]),
+                float(merged["last_deposit_ts"]),
+                int(merged["rookie_energy"]),
+                int(merged["rookie_max_energy"]),
+                int(merged["main_energy"]),
+                int(merged["main_max_energy"]),
+                int(merged["spent_energy"]),
+                int(merged["online_seconds"]),
+                float(merged["last_seen_ts"]),
+                float(merged["pass_until"]),
+                str(merged["active_job_id"] or ""),
+                float(merged["active_job_ends_at"] or 0.0),
+                json.dumps(merged["inventory"] or {}, ensure_ascii=False),
+                json.dumps(merged["cars"] or [], ensure_ascii=False),
+                json.dumps(merged["houses"] or {}, ensure_ascii=False),
+                json.dumps(merged["businesses"] or {}, ensure_ascii=False),
+                json.dumps(merged["biz_levels"] or {}, ensure_ascii=False),
+                user_id,
             )
-            await conn.commit()
 
     def calculate_rating(self, user: dict) -> int:
         pts = int(user.get("level", 1)) * 15
@@ -862,17 +906,17 @@ class Database:
         total = 0
         for u in await self.get_all_users():
             total += int((u.get("businesses") or {}).get(biz_id, 0))
-        async with aiosqlite.connect(self.db_path) as conn:
-            cur = await conn.execute(
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            cnt = await conn.fetchval(
                 """
                 SELECT COUNT(*) FROM auctions
-                WHERE item_id = ? AND status IN ('waiting_24h', 'bidding_30m', 'outbid_2m')
+                WHERE item_id = $1 AND status IN ('waiting_24h', 'bidding_30m', 'outbid_2m')
                 """,
-                (biz_id,),
+                biz_id,
             )
-            row = await cur.fetchone()
-            if row:
-                total += int(row[0] or 0)
+            if cnt:
+                total += int(cnt)
         return total
 
     async def accrue_bank_interest(self, user_id: int) -> Tuple[int, float]:
@@ -1020,48 +1064,55 @@ class Database:
         amt = round(float(amount_rub), 2)
         if amt <= 0:
             return
-        async with aiosqlite.connect(self.db_path) as conn:
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
             await conn.execute(
-                "INSERT OR IGNORE INTO biz_treasury (biz_id, balance_rub, last_daily_ts) VALUES (?, 0.0, ?)",
-                (biz_id, time.time()),
+                """
+                INSERT INTO biz_treasury (biz_id, balance_rub, last_daily_ts)
+                VALUES ($1, 0.0, $2)
+                ON CONFLICT (biz_id) DO NOTHING
+                """,
+                biz_id,
+                time.time(),
             )
             await conn.execute(
-                "UPDATE biz_treasury SET balance_rub = ROUND(balance_rub + ?, 2) WHERE biz_id = ?",
-                (amt, biz_id),
+                "UPDATE biz_treasury SET balance_rub = ROUND((balance_rub + $1)::numeric, 2)::double precision WHERE biz_id = $2",
+                amt,
+                biz_id,
             )
-            await conn.commit()
 
     async def process_daily_bank_treasury(self) -> None:
         now = time.time()
         day_sec = 24 * 3600
-        async with aiosqlite.connect(self.db_path) as conn:
-            conn.row_factory = aiosqlite.Row
-            cur = await conn.execute("SELECT balance_rub, last_daily_ts FROM biz_treasury WHERE biz_id = 'biz_bank'")
-            row = await cur.fetchone()
-        if not row:
-            return
-        last_daily = float(row["last_daily_ts"] or 0.0)
-        if last_daily <= 0:
-            async with aiosqlite.connect(self.db_path) as conn:
-                await conn.execute("UPDATE biz_treasury SET last_daily_ts = ? WHERE biz_id = 'biz_bank'", (now,))
-                await conn.commit()
-            return
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow("SELECT balance_rub, last_daily_ts FROM biz_treasury WHERE biz_id = 'biz_bank'")
+            if not row:
+                return
+            last_daily = float(row["last_daily_ts"] or 0.0)
+            if last_daily <= 0:
+                await conn.execute("UPDATE biz_treasury SET last_daily_ts = $1 WHERE biz_id = 'biz_bank'", now)
+                return
 
-        days = int((now - last_daily) // day_sec)
-        if days <= 0:
-            return
+            days = int((now - last_daily) // day_sec)
+            if days <= 0:
+                return
 
-        users = await self.get_all_users()
-        total_deposits = sum(max(0.0, float(u.get("bank_rub") or 0.0)) for u in users)
-        per_day_inc = round(total_deposits * 0.10, 2)
-        total_inc = round(per_day_inc * days, 2)
+            users = await self.get_all_users()
+            total_deposits = sum(max(0.0, float(u.get("bank_rub") or 0.0)) for u in users)
+            per_day_inc = round(total_deposits * 0.10, 2)
+            total_inc = round(per_day_inc * days, 2)
 
-        async with aiosqlite.connect(self.db_path) as conn:
             await conn.execute(
-                "UPDATE biz_treasury SET balance_rub = ROUND(balance_rub + ?, 2), last_daily_ts = ? WHERE biz_id = 'biz_bank'",
-                (total_inc, last_daily + days * day_sec),
+                """
+                UPDATE biz_treasury
+                SET balance_rub = ROUND((balance_rub + $1)::numeric, 2)::double precision,
+                    last_daily_ts = $2
+                WHERE biz_id = 'biz_bank'
+                """,
+                total_inc,
+                last_daily + days * day_sec,
             )
-            await conn.commit()
 
     async def distribute_limited_biz_profit(self, biz_id: str, amount_rub: float) -> None:
         if biz_id not in BUSINESSES or not BUSINESSES[biz_id].get("limited"):
@@ -1073,10 +1124,10 @@ class Database:
     async def get_biz_treasury(self, biz_id: str) -> float:
         if biz_id == "biz_bank":
             await self.process_daily_bank_treasury()
-        async with aiosqlite.connect(self.db_path) as conn:
-            cur = await conn.execute("SELECT balance_rub FROM biz_treasury WHERE biz_id = ?", (biz_id,))
-            row = await cur.fetchone()
-            return float(row[0]) if row else 0.0
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            val = await conn.fetchval("SELECT balance_rub FROM biz_treasury WHERE biz_id = $1", biz_id)
+            return float(val) if val is not None else 0.0
 
     async def claim_biz_treasury(self, user_id: int, biz_id: str) -> Tuple[bool, str]:
         user = await self.get_user(user_id)
@@ -1088,9 +1139,9 @@ class Database:
         if tr <= 0:
             return False, "В казне этого бизнеса пока пусто."
 
-        async with aiosqlite.connect(self.db_path) as conn:
-            await conn.execute("UPDATE biz_treasury SET balance_rub = 0.0 WHERE biz_id = ?", (biz_id,))
-            await conn.commit()
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute("UPDATE biz_treasury SET balance_rub = 0.0 WHERE biz_id = $1", biz_id)
 
         await self.save_user_fields(user_id, {"rub": round(float(user["rub"]) + tr, 2)})
         bname = BUSINESSES.get(biz_id, {}).get("name", biz_id)
@@ -1127,26 +1178,29 @@ class Database:
         await self.save_user_fields(creator_id, {"rub": round(float(user["rub"]) - bet_rub, 2)})
         await self.add_biz_treasury("biz_casino", round(bet_rub * 0.10, 2))
         now = time.time()
-        async with aiosqlite.connect(self.db_path) as conn:
-            cur = await conn.execute(
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            room_id = await conn.fetchval(
                 """
                 INSERT INTO dice_rooms (creator_id, bet_rub, max_seats, players_json, status, created_at)
-                VALUES (?, ?, ?, ?, 'open', ?)
+                VALUES ($1, $2, $3, $4, 'open', $5)
+                RETURNING room_id
                 """,
-                (creator_id, bet_rub, max_seats, json.dumps([creator_id]), now),
+                creator_id,
+                bet_rub,
+                max_seats,
+                json.dumps([creator_id]),
+                now,
             )
-            room_id = cur.lastrowid
-            await conn.commit()
         return True, f"🎲 Комната <b>#{room_id}</b> создана! Ставка: <b>{bet_rub:,.0f} ₽</b>, мест: <b>1/{max_seats}</b>.", int(room_id)
 
     async def join_dice_room(self, user_id: int, room_id: int) -> Tuple[bool, str]:
-        async with aiosqlite.connect(self.db_path) as conn:
-            conn.row_factory = aiosqlite.Row
-            cur = await conn.execute("SELECT * FROM dice_rooms WHERE room_id = ? AND status = 'open'", (room_id,))
-            room = await cur.fetchone()
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            room = await conn.fetchrow("SELECT * FROM dice_rooms WHERE room_id = $1 AND status = 'open'", room_id)
         if not room:
             return False, "❌ Комната не найдена или уже закрыта."
-        players = json.loads(room["players_json"] or "[]")
+        players = _parse_json_list(room["players_json"])
         if user_id in players:
             return False, "Вы уже в этой комнате."
         if len(players) >= int(room["max_seats"]):
@@ -1161,9 +1215,8 @@ class Database:
         await self.add_biz_treasury("biz_casino", round(bet * 0.10, 2))
         players.append(user_id)
 
-        async with aiosqlite.connect(self.db_path) as conn:
-            await conn.execute("UPDATE dice_rooms SET players_json = ? WHERE room_id = ?", (json.dumps(players), room_id))
-            await conn.commit()
+        async with pool.acquire() as conn:
+            await conn.execute("UPDATE dice_rooms SET players_json = $1 WHERE room_id = $2", json.dumps(players), room_id)
 
         if len(players) >= int(room["max_seats"]):
             ok, res_msg, _ = await self.finish_dice_room(room_id, requester_id=None)
@@ -1171,13 +1224,12 @@ class Database:
         return True, f"✅ Вы вошли в комнату <b>#{room_id}</b> ({len(players)}/{room['max_seats']})."
 
     async def finish_dice_room(self, room_id: int, requester_id: Optional[int] = None) -> Tuple[bool, str, List[int]]:
-        async with aiosqlite.connect(self.db_path) as conn:
-            conn.row_factory = aiosqlite.Row
-            cur = await conn.execute("SELECT * FROM dice_rooms WHERE room_id = ? AND status = 'open'", (room_id,))
-            room = await cur.fetchone()
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            room = await conn.fetchrow("SELECT * FROM dice_rooms WHERE room_id = $1 AND status = 'open'", room_id)
         if not room:
             return False, "❌ Комната не найдена или уже завершена.", []
-        players: List[int] = json.loads(room["players_json"] or "[]")
+        players: List[int] = [int(x) for x in _parse_json_list(room["players_json"])]
         if requester_id is not None and int(room["creator_id"]) != int(requester_id):
             return False, "❌ Запустить досрочно может только создатель комнаты.", players
         if len(players) < 2:
@@ -1189,9 +1241,8 @@ class Database:
         pot = round(float(room["bet_rub"]) * len(players) * 0.90, 2)
         prize_each = round(pot / len(winners), 2)
 
-        async with aiosqlite.connect(self.db_path) as conn:
-            await conn.execute("UPDATE dice_rooms SET status = 'finished' WHERE room_id = ?", (room_id,))
-            await conn.commit()
+        async with pool.acquire() as conn:
+            await conn.execute("UPDATE dice_rooms SET status = 'finished' WHERE room_id = $1", room_id)
 
         lines = [f"🎲 <b>Итоги комнаты #{room_id}</b> (призовой банк: <b>{pot:,.0f} ₽</b>, 10% в казну казино):"]
         for pid in players:
@@ -1234,23 +1285,27 @@ class Database:
             await self.save_user_fields(seller_id, {"inventory": inv})
             item_name = cat[item_id]["name"]
 
-        async with aiosqlite.connect(self.db_path) as conn:
-            cur = await conn.execute(
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            lid = await conn.fetchval(
                 """
                 INSERT INTO market_listings (seller_id, item_id, item_name, qty, price_rub, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                VALUES ($1, $2, $3, $4, $5, $6)
+                RETURNING listing_id
                 """,
-                (seller_id, item_id, item_name, qty, price_rub, time.time()),
+                seller_id,
+                item_id,
+                item_name,
+                qty,
+                price_rub,
+                time.time(),
             )
-            lid = cur.lastrowid
-            await conn.commit()
         return True, f"✅ Лот <b>#{lid}</b> («<b>{item_name}</b>» x{qty} за <b>{price_rub:,.0f} ₽</b>) выставлен на маркет!"
 
     async def buy_market_listing(self, buyer_id: int, listing_id: int) -> Tuple[bool, str]:
-        async with aiosqlite.connect(self.db_path) as conn:
-            conn.row_factory = aiosqlite.Row
-            cur = await conn.execute("SELECT * FROM market_listings WHERE listing_id = ?", (listing_id,))
-            lot = await cur.fetchone()
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            lot = await conn.fetchrow("SELECT * FROM market_listings WHERE listing_id = $1", listing_id)
         if not lot:
             return False, "❌ Лот не найден или уже выкуплен."
 
@@ -1287,9 +1342,8 @@ class Database:
             payout = round(price * (1.0 - comm), 2)
             await self.save_user_fields(seller_id, {"rub": round(float(seller["rub"]) + payout, 2)})
 
-        async with aiosqlite.connect(self.db_path) as conn:
-            await conn.execute("DELETE FROM market_listings WHERE listing_id = ?", (listing_id,))
-            await conn.commit()
+        async with pool.acquire() as conn:
+            await conn.execute("DELETE FROM market_listings WHERE listing_id = $1", listing_id)
 
         return True, f"✅ Куплено: <b>{lot['item_name']}</b> (x{qty}) за <b>{price:,.0f} ₽</b>!"
 
@@ -1323,24 +1377,28 @@ class Database:
         await self.save_user_fields(owner_id, {"inventory": inv})
 
         item_name = get_all_items_catalog().get(item_id, {}).get("name", item_id)
-        async with aiosqlite.connect(self.db_path) as conn:
-            cur = await conn.execute(
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            rid = await conn.fetchval(
                 """
                 INSERT INTO rentals (owner_id, item_id, item_name, price_per_hour_rub, duration_hours, status, created_at)
-                VALUES (?, ?, ?, ?, ?, 'open', ?)
+                VALUES ($1, $2, $3, $4, $5, 'open', $6)
+                RETURNING rental_id
                 """,
-                (owner_id, item_id, item_name, price_per_hour_rub, duration_hours, time.time()),
+                owner_id,
+                item_id,
+                item_name,
+                price_per_hour_rub,
+                duration_hours,
+                time.time(),
             )
-            rid = cur.lastrowid
-            await conn.commit()
         return True, f"⏳ Предложение аренды <b>#{rid}</b> («<b>{item_name}</b>» на {duration_hours} ч.) создано!"
 
     async def take_rental(self, borrower_id: int, rental_id: int) -> Tuple[bool, str]:
         await self.process_expired_rentals()
-        async with aiosqlite.connect(self.db_path) as conn:
-            conn.row_factory = aiosqlite.Row
-            cur = await conn.execute("SELECT * FROM rentals WHERE rental_id = ? AND status = 'open'", (rental_id,))
-            r = await cur.fetchone()
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            r = await conn.fetchrow("SELECT * FROM rentals WHERE rental_id = $1 AND status = 'open'", rental_id)
         if not r:
             return False, "❌ Аренда недоступна."
         if int(r["owner_id"]) == borrower_id:
@@ -1361,21 +1419,21 @@ class Database:
             await self.save_user_fields(int(r["owner_id"]), {"rub": round(float(owner["rub"]) + total, 2)})
 
         ends_at = time.time() + int(r["duration_hours"]) * 3600
-        async with aiosqlite.connect(self.db_path) as conn:
+        async with pool.acquire() as conn:
             await conn.execute(
-                "UPDATE rentals SET borrower_id = ?, status = 'active', ends_at = ? WHERE rental_id = ?",
-                (borrower_id, ends_at, rental_id),
+                "UPDATE rentals SET borrower_id = $1, status = 'active', ends_at = $2 WHERE rental_id = $3",
+                borrower_id,
+                ends_at,
+                rental_id,
             )
-            await conn.commit()
 
         return True, f"✅ Вы арендовали «<b>{r['item_name']}</b>» на <b>{r['duration_hours']} ч.</b> за <b>{total:,.0f} ₽</b>!"
 
     async def process_expired_rentals(self) -> None:
         now = time.time()
-        async with aiosqlite.connect(self.db_path) as conn:
-            conn.row_factory = aiosqlite.Row
-            cur = await conn.execute("SELECT * FROM rentals WHERE status = 'active' AND ends_at <= ?", (now,))
-            expired = await cur.fetchall()
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            expired = await conn.fetch("SELECT * FROM rentals WHERE status = 'active' AND ends_at <= $1", now)
 
         for r in expired:
             item_id = str(r["item_id"])
@@ -1397,9 +1455,8 @@ class Database:
                 oinv[item_id] = int(oinv.get(item_id, 0)) + 1
                 await self.save_user_fields(owner_id, {"inventory": oinv})
 
-            async with aiosqlite.connect(self.db_path) as conn:
-                await conn.execute("UPDATE rentals SET status = 'returned' WHERE rental_id = ?", (int(r["rental_id"]),))
-                await conn.commit()
+            async with pool.acquire() as conn:
+                await conn.execute("UPDATE rentals SET status = 'returned' WHERE rental_id = $1", int(r["rental_id"]))
 
     # ================= АУКЦИОН =================
 
@@ -1418,262 +1475,4 @@ class Database:
             return False, "❌ Игрок не найден."
         biz_map = dict(user.get("businesses") or {})
         if int(biz_map.get(biz_id, 0)) < 1:
-            return False, "❌ У вас нет этого лимитированного бизнеса."
-
-        biz_map[biz_id] = int(biz_map[biz_id]) - 1
-        if biz_map[biz_id] <= 0:
-            biz_map.pop(biz_id, None)
-        await self.save_user_fields(seller_id, {"businesses": biz_map})
-
-        now = time.time()
-        starts_at = now + AUCTION_WAIT_SEC
-        ends_at = starts_at + AUCTION_BIDDING_SEC
-
-        async with aiosqlite.connect(self.db_path) as conn:
-            cur = await conn.execute(
-                """
-                INSERT INTO auctions (
-                    seller_id, item_id, biz_name, currency, start_price, min_price,
-                    current_bid, highest_bidder_id, status, created_at, bidding_starts_at, bidding_ends_at, last_bid_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 0.0, 0, 'waiting_24h', ?, ?, ?, 0.0)
-                """,
-                (seller_id, biz_id, f"{b['emoji']} {b['name']}", curr, min_price, min_price, now, starts_at, ends_at),
-            )
-            aid = cur.lastrowid
-            await conn.commit()
-
-        return True, f"🏛 Лот <b>#{aid}</b> («<b>{b['name']}</b>») выставлен! Старт через <b>24 часа</b>, торги <b>30 минут</b>."
-
-    async def create_craft_item_auction(self, seller_id: int, item_id: str, currency: str, min_price: float) -> Tuple[bool, str]:
-        if not self._is_craft_item(item_id):
-            return False, "❌ Это не крафт-предмет."
-        curr = currency.upper()
-        if curr not in ("RUB", "USD"):
-            return False, "❌ Валюта должна быть RUB или USD."
-        if min_price <= 0:
-            return False, "❌ Минимальная ставка должна быть больше 0."
-
-        user = await self.get_user(seller_id)
-        if not user:
-            return False, "❌ Игрок не найден."
-        inv = dict(user.get("inventory") or {})
-        if int(inv.get(item_id, 0)) < 1:
-            return False, "❌ У вас нет этого крафт-предмета в инвентаре."
-
-        inv[item_id] = int(inv[item_id]) - 1
-        if inv[item_id] <= 0:
-            inv.pop(item_id, None)
-        await self.save_user_fields(seller_id, {"inventory": inv})
-
-        item_name = get_all_items_catalog().get(item_id, {}).get("name", item_id)
-        now = time.time()
-        starts_at = now + AUCTION_WAIT_SEC
-        ends_at = starts_at + AUCTION_BIDDING_SEC
-
-        async with aiosqlite.connect(self.db_path) as conn:
-            cur = await conn.execute(
-                """
-                INSERT INTO auctions (
-                    seller_id, item_id, biz_name, currency, start_price, min_price,
-                    current_bid, highest_bidder_id, status, created_at, bidding_starts_at, bidding_ends_at, last_bid_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 0.0, 0, 'waiting_24h', ?, ?, ?, 0.0)
-                """,
-                (seller_id, item_id, f"🔨 {item_name}", curr, min_price, min_price, now, starts_at, ends_at),
-            )
-            aid = cur.lastrowid
-            await conn.commit()
-
-        return True, f"🏛 Крафт-лот <b>#{aid}</b> («<b>{item_name}</b>») выставлен! Старт через <b>24 часа</b>, торги <b>30 минут</b>."
-
-    async def place_auction_bid(self, bidder_id: int, auction_id: int, bid_amount: float) -> Tuple[bool, str, Optional[int]]:
-        await self.tick_auctions()
-        async with aiosqlite.connect(self.db_path) as conn:
-            conn.row_factory = aiosqlite.Row
-            cur = await conn.execute("SELECT * FROM auctions WHERE auction_id = ?", (auction_id,))
-            auc = await cur.fetchone()
-        if not auc:
-            return False, "❌ Аукцион не найден.", None
-
-        st = str(auc["status"])
-        if st == "waiting_24h":
-            return False, "⏳ Торги по этому лоту ещё не начались (ожидание 24 часов).", None
-        if st not in ("bidding_30m", "outbid_2m"):
-            return False, "❌ Торги по этому лоту уже завершены.", None
-
-        curr = str(auc["currency"])
-        min_p = float(auc["min_price"] or auc["start_price"] or 0.0)
-        cur_bid = float(auc["current_bid"] or 0.0)
-        required_min = min_p if cur_bid <= 0 else round(cur_bid * 1.01, 2)
-
-        if bid_amount < required_min:
-            sym = "₽" if curr == "RUB" else "$"
-            return False, f"❌ Минимальная ставка сейчас: <b>{required_min:,.2f} {sym}</b>.", None
-
-        bidder = await self.get_user(bidder_id)
-        if not bidder:
-            return False, "❌ Игрок не найден.", None
-
-        bal_field = "rub" if curr == "RUB" else "usd"
-        if float(bidder[bal_field]) < bid_amount:
-            sym = "₽" if curr == "RUB" else "$"
-            return False, f"❌ Недостаточно средств (нужно <b>{bid_amount:,.2f} {sym}</b>).", None
-
-        await self.save_user_fields(bidder_id, {bal_field: round(float(bidder[bal_field]) - bid_amount, 2)})
-
-        prev_bidder_id = int(auc["highest_bidder_id"] or 0)
-        if prev_bidder_id > 0 and cur_bid > 0:
-            prev_u = await self.get_user(prev_bidder_id)
-            if prev_u:
-                await self.save_user_fields(prev_bidder_id, {bal_field: round(float(prev_u[bal_field]) + cur_bid, 2)})
-
-        now = time.time()
-        async with aiosqlite.connect(self.db_path) as conn:
-            await conn.execute(
-                """
-                UPDATE auctions
-                SET current_bid = ?, highest_bidder_id = ?, status = 'outbid_2m', last_bid_at = ?
-                WHERE auction_id = ?
-                """,
-                (bid_amount, bidder_id, now, auction_id),
-            )
-            await conn.commit()
-
-        sym = "₽" if curr == "RUB" else "$"
-        seller_id = int(auc["seller_id"] or 0)
-        return True, f"✅ Ставка <b>{bid_amount:,.2f} {sym}</b> принята! Таймер перебива: <b>2 минуты</b>.", seller_id
-
-    async def _return_unsold_auction_lot(self, auc: aiosqlite.Row) -> None:
-        seller_id = int(auc["seller_id"] or 0)
-        item_id = str(auc["item_id"] or "")
-        if item_id in LIMITED_BIZ_IDS and seller_id <= 0:
-            # Стартовый лот сервера без ставок снова встаёт на 24ч ожидание
-            now = time.time()
-            starts_at = now + AUCTION_WAIT_SEC
-            ends_at = starts_at + AUCTION_BIDDING_SEC
-            b = BUSINESSES[item_id]
-            min_p = float(b.get("min_auction_rub", b.get("price_rub", 500_000)))
-            async with aiosqlite.connect(self.db_path) as conn:
-                await conn.execute(
-                    """
-                    INSERT INTO auctions (
-                        seller_id, item_id, biz_name, currency, start_price, min_price,
-                        current_bid, highest_bidder_id, status, created_at, bidding_starts_at, bidding_ends_at, last_bid_at
-                    ) VALUES (0, ?, ?, 'RUB', ?, ?, 0.0, 0, 'waiting_24h', ?, ?, ?, 0.0)
-                    """,
-                    (item_id, f"{b['emoji']} {b['name']}", min_p, min_p, now, starts_at, ends_at),
-                )
-                await conn.commit()
-            return
-
-        if seller_id <= 0 or not item_id:
-            return
-        seller = await self.get_user(seller_id)
-        if not seller:
-            return
-        if item_id in BUSINESSES:
-            biz_map = dict(seller.get("businesses") or {})
-            biz_map[item_id] = int(biz_map.get(item_id, 0)) + 1
-            await self.save_user_fields(seller_id, {"businesses": biz_map})
-        else:
-            inv = dict(seller.get("inventory") or {})
-            inv[item_id] = int(inv.get(item_id, 0)) + 1
-            await self.save_user_fields(seller_id, {"inventory": inv})
-
-    async def _finalize_sold_auction_lot(self, auc: aiosqlite.Row) -> None:
-        winner_id = int(auc["highest_bidder_id"] or 0)
-        seller_id = int(auc["seller_id"] or 0)
-        item_id = str(auc["item_id"] or "")
-        curr = str(auc["currency"] or "RUB")
-        final_bid = float(auc["current_bid"] or 0.0)
-        bal_field = "rub" if curr == "RUB" else "usd"
-
-        if winner_id > 0:
-            winner = await self.get_user(winner_id)
-            if winner and item_id:
-                if item_id in BUSINESSES:
-                    biz_map = dict(winner.get("businesses") or {})
-                    biz_map[item_id] = int(biz_map.get(item_id, 0)) + 1
-                    await self.save_user_fields(winner_id, {"businesses": biz_map})
-                else:
-                    inv = dict(winner.get("inventory") or {})
-                    inv[item_id] = int(inv.get(item_id, 0)) + 1
-                    await self.save_user_fields(winner_id, {"inventory": inv})
-
-        if seller_id > 0 and final_bid > 0:
-            seller = await self.get_user(seller_id)
-            if seller:
-                await self.save_user_fields(seller_id, {bal_field: round(float(seller[bal_field]) + final_bid, 2)})
-
-    async def tick_auctions(self) -> List[Dict[str, object]]:
-        now = time.time()
-        notifications: List[Dict[str, object]] = []
-
-        async with aiosqlite.connect(self.db_path) as conn:
-            conn.row_factory = aiosqlite.Row
-            cur = await conn.execute("SELECT * FROM auctions WHERE status IN ('waiting_24h', 'bidding_30m', 'outbid_2m')")
-            rows = await cur.fetchall()
-
-        for a in rows:
-            aid = int(a["auction_id"])
-            st = str(a["status"])
-            lot_title = str(a["biz_name"])
-            seller_id = int(a["seller_id"] or 0)
-            winner_id = int(a["highest_bidder_id"] or 0)
-            cur_bid = float(a["current_bid"] or 0.0)
-            sym = "₽" if str(a["currency"]) == "RUB" else "$"
-
-            if st == "waiting_24h" and now >= float(a["bidding_starts_at"] or 0):
-                async with aiosqlite.connect(self.db_path) as conn:
-                    await conn.execute("UPDATE auctions SET status = 'bidding_30m' WHERE auction_id = ?", (aid,))
-                    await conn.commit()
-                if seller_id > 0:
-                    notifications.append({
-                        "user_id": seller_id,
-                        "text": f"🟢 Начались торги по вашему лоту #{aid} (<b>{lot_title}</b>)! Окно ставок: <b>30 минут</b>.",
-                    })
-
-            elif st == "bidding_30m" and now >= float(a["bidding_ends_at"] or 0):
-                if winner_id <= 0 or cur_bid <= 0:
-                    await self._return_unsold_auction_lot(a)
-                    async with aiosqlite.connect(self.db_path) as conn:
-                        await conn.execute("UPDATE auctions SET status = 'expired_returned' WHERE auction_id = ?", (aid,))
-                        await conn.commit()
-                    if seller_id > 0:
-                        notifications.append({
-                            "user_id": seller_id,
-                            "text": f"↩️ По лоту #{aid} (<b>{lot_title}</b>) за 30 минут не поступило ставок. Лот возвращён вам и доступен для повторного выставления.",
-                        })
-                else:
-                    await self._finalize_sold_auction_lot(a)
-                    async with aiosqlite.connect(self.db_path) as conn:
-                        await conn.execute("UPDATE auctions SET status = 'finished' WHERE auction_id = ?", (aid,))
-                        await conn.commit()
-                    notifications.append({
-                        "user_id": winner_id,
-                        "text": f"🏆 Вы выиграли лот #{aid} (<b>{lot_title}</b>) за <b>{cur_bid:,.2f} {sym}</b>!",
-                    })
-                    if seller_id > 0:
-                        notifications.append({
-                            "user_id": seller_id,
-                            "text": f"💵 Ваш лот #{aid} (<b>{lot_title}</b>) продан за <b>{cur_bid:,.2f} {sym}</b>!",
-                        })
-
-            elif st == "outbid_2m":
-                last_bid_at = float(a["last_bid_at"] or now)
-                if (now - last_bid_at) >= AUCTION_OUTBID_WINDOW_SEC:
-                    await self._finalize_sold_auction_lot(a)
-                    async with aiosqlite.connect(self.db_path) as conn:
-                        await conn.execute("UPDATE auctions SET status = 'finished' WHERE auction_id = ?", (aid,))
-                        await conn.commit()
-                    if winner_id > 0:
-                        notifications.append({
-                            "user_id": winner_id,
-                            "text": f"🏆 Время перебива вышло — вы выиграли лот #{aid} (<b>{lot_title}</b>) за <b>{cur_bid:,.2f} {sym}</b>!",
-                        })
-                    if seller_id > 0:
-                        notifications.append({
-                            "user_id": seller_id,
-                            "text": f"💵 Лот #{aid} (<b>{lot_title}</b>) завершён! Выплата: <b>{cur_bid:,.2f} {sym}</b>.",
-                        })
-
-        return notifications
+            return False, "❌ У вас нет этого лими
