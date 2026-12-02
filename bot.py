@@ -2,7 +2,7 @@ import asyncio
 import os
 import random
 import time
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 import aiosqlite
 from aiogram import Bot, Dispatcher, F
@@ -21,19 +21,26 @@ from aiogram.types import (
 from database import (
     BUSINESSES,
     CARS,
-    CRAFT_ITEMS,
-    CRAFT_RECIPES,
+    CRAFTABLE_JOBS,
     FOOD_ITEMS,
     HOUSES,
+    JOB_CRAFT_COST,
+    JOB_CRAFT_NAMES,
     JOBS,
     MONTH_PASS_DURATION_SEC,
     MONTH_PASS_PRICE_USD,
+    RARITIES_ORDER,
+    RARITY_BASE_WEIGHTS,
+    RARITY_EFFECTS,
+    RARITY_PASS_WEIGHT_DELTA,
     RESOURCES,
     RUB_PER_USD,
+    SHOP_CRAFT_ITEMS,
     STARS_PER_USD,
     USD_PER_STAR,
     Database,
     get_all_items_catalog,
+    make_job_craft_id,
 )
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "9178367096:AAGYOf4PUL2I4kStHwE7wFks4AEALIPnLVw")
@@ -102,6 +109,27 @@ def format_duration(seconds: float) -> str:
     if m > 0:
         return f"{m}м {s}с"
     return f"{s}с"
+
+
+def calc_rarity_chances(has_pass: bool) -> Dict[str, float]:
+    weights: Dict[str, float] = {}
+    for r in RARITIES_ORDER:
+        w = float(RARITY_BASE_WEIGHTS[r])
+        if has_pass:
+            w = max(1.0, w + float(RARITY_PASS_WEIGHT_DELTA[r]))
+        weights[r] = w
+    total = sum(weights.values())
+    return {r: round((w / total) * 100.0, 1) for r, w in weights.items()}
+
+
+def roll_rarity(has_pass: bool) -> str:
+    weights = []
+    for r in RARITIES_ORDER:
+        w = float(RARITY_BASE_WEIGHTS[r])
+        if has_pass:
+            w = max(1.0, w + float(RARITY_PASS_WEIGHT_DELTA[r]))
+        weights.append(w)
+    return random.choices(RARITIES_ORDER, weights=weights, k=1)[0]
 
 
 def build_profile_text_and_kb(user: dict) -> tuple[str, InlineKeyboardMarkup]:
@@ -359,8 +387,8 @@ async def cb_work_run(cb: CallbackQuery) -> None:
         )
         return
 
-    item_work_mult, item_cd_mult = db.calculate_craft_item_boosts(user)
-    rent_work_mult, rent_cd_mult = await db.get_user_active_rental_boosts(cb.from_user.id)
+    item_work_mult, item_cd_mult = db.calculate_craft_item_boosts(user, jid)
+    rent_work_mult, rent_cd_mult = await db.get_user_active_rental_boosts(cb.from_user.id, jid)
     house_work_mult = db.calculate_house_work_bonus(user)
     biz_work_mult, has_linked_biz = db.calculate_limited_biz_work_bonus(user, jid)
     pass_pay_mult = 1.25 if user["has_pass"] else 1.0
@@ -430,19 +458,21 @@ async def cb_work_back(cb: CallbackQuery) -> None:
     await send_inline_screen(cb, text, kb)
 
 
-def build_craft_text_and_kb(user: dict) -> tuple[str, InlineKeyboardMarkup]:
-    pass_bonus = 15 if user["has_pass"] else 0
-    lines = [f"🔨 <b>Крафт предметов</b> (бонус шанса от пропуска: <b>+{pass_bonus}%</b>)\n"]
+def build_craft_menu_text_and_kb(user: dict) -> tuple[str, InlineKeyboardMarkup]:
+    chances = calc_rarity_chances(bool(user["has_pass"]))
+    cost_str = ", ".join(f"{RESOURCES[r]['name']} x{q}" for r, q in JOB_CRAFT_COST.items())
+    chances_str = " · ".join(f"{r}: <b>{chances[r]}%</b>" for r in RARITIES_ORDER)
+
+    lines = [
+        "🔨 <b>Крафт на работу (5 редкостей)</b>",
+        f"Выберите работу, для которой хотите скрафтить предмет. Выпадение редкости — <b>рандомное</b>.\n",
+        f"📦 Цена попытки: <b>{cost_str}</b>",
+        f"🎲 Шансы редкостей: {chances_str}\n",
+        "Доступные работы: <b>Строитель</b>, <b>Дальнобойщик</b>, <b>Инкассатор</b>, <b>Автомеханик</b>, <b>Дилер</b>, <b>Хакер</b>.",
+    ]
     rows = []
-    for item_id, recipe in CRAFT_RECIPES.items():
-        item = CRAFT_ITEMS[item_id]
-        chance = min(100, int(recipe["chance"]) + pass_bonus)
-        mats_str = ", ".join(f"{RESOURCES[r]['name']} x{q}" for r, q in recipe["materials"].items())
-        lines.append(
-            f"• <b>{item['name']}</b> [{item['rarity']}] — шанс <b>{chance}%</b> "
-            f"(ЗП x{item['work_mult']}, КД x{item['cd_mult']})\n   Ресурсы: {mats_str}"
-        )
-        rows.append([InlineKeyboardButton(text=f"Скрафтить: {item['name']} ({chance}%)", callback_data=f"craft:do:{item_id}")])
+    for jid, jtitle in CRAFTABLE_JOBS.items():
+        rows.append([InlineKeyboardButton(text=f"Крафт на работу: {jtitle}", callback_data=f"craft:job:{jid}")])
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -451,55 +481,92 @@ async def menu_craft(message: Message, state: FSMContext) -> None:
     await state.clear()
     await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
     user = await db.get_user(message.from_user.id)
-    text, kb = build_craft_text_and_kb(user)
+    text, kb = build_craft_menu_text_and_kb(user)
     await send_inline_screen(message, text, kb, delete_prev=False)
-
-
-@dp.callback_query(F.data.startswith("craft:do:"))
-async def cb_craft_do(cb: CallbackQuery) -> None:
-    item_id = cb.data.split(":", 2)[2]
-    recipe = CRAFT_RECIPES.get(item_id)
-    item = CRAFT_ITEMS.get(item_id)
-    if not recipe or not item:
-        await cb.answer("Рецепт не найден.", show_alert=True)
-        return
-
-    user = await db.get_user(cb.from_user.id)
-    inv = dict(user["inventory"])
-    for res_id, req_qty in recipe["materials"].items():
-        if int(inv.get(res_id, 0)) < int(req_qty):
-            await send_inline_screen(
-                cb,
-                f"❌ Не хватает ресурса: <b>{RESOURCES[res_id]['name']}</b> (нужно {req_qty}).",
-                InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад к крафту", callback_data="nav:craft")]]),
-            )
-            return
-
-    for res_id, req_qty in recipe["materials"].items():
-        inv[res_id] = int(inv.get(res_id, 0)) - int(req_qty)
-        if inv[res_id] <= 0:
-            inv.pop(res_id, None)
-
-    chance = min(100, int(recipe["chance"]) + (15 if user["has_pass"] else 0))
-    if random.randint(1, 100) <= chance:
-        inv[item_id] = int(inv.get(item_id, 0)) + 1
-        await db.save_user_fields(cb.from_user.id, {"inventory": inv})
-        text = f"🎉 Успешный крафт! Вы получили <b>{item['name']}</b> [{item['rarity']}]."
-    else:
-        await db.save_user_fields(cb.from_user.id, {"inventory": inv})
-        text = f"💥 Крафт не удался ({chance}%). Ресурсы ушли в расход."
-
-    await send_inline_screen(
-        cb,
-        text,
-        InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад к крафту", callback_data="nav:craft")]]),
-    )
 
 
 @dp.callback_query(F.data == "nav:craft")
 async def cb_nav_craft(cb: CallbackQuery) -> None:
     user = await db.get_user(cb.from_user.id)
-    text, kb = build_craft_text_and_kb(user)
+    text, kb = build_craft_menu_text_and_kb(user)
+    await send_inline_screen(cb, text, kb)
+
+
+@dp.callback_query(F.data.startswith("craft:job:"))
+async def cb_craft_job_detail(cb: CallbackQuery) -> None:
+    jid = cb.data.split(":", 2)[2]
+    jtitle = CRAFTABLE_JOBS.get(jid)
+    if not jtitle:
+        await cb.answer("Работа не найдена.", show_alert=True)
+        return
+
+    user = await db.get_user(cb.from_user.id)
+    chances = calc_rarity_chances(bool(user["has_pass"]))
+    cost_str = ", ".join(f"{RESOURCES[r]['name']} x{q}" for r, q in JOB_CRAFT_COST.items())
+
+    lines = [
+        f"🔨 <b>Крафт для работы: {jtitle}</b>",
+        f"📦 Ресурсы на крафт: <b>{cost_str}</b>\n",
+        "<b>Возможные редкости (выпадают рандомно):</b>",
+    ]
+    for r in RARITIES_ORDER:
+        eff = RARITY_EFFECTS[r]
+        item_name = JOB_CRAFT_NAMES[jid][r]
+        lines.append(
+            f"• <b>{r}</b> (<b>{chances[r]}%</b>) — «{item_name}» (ЗП x{eff['work_mult']}, КД x{eff['cd_mult']})"
+        )
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"🎲 Скрафтить на работу «{jtitle}»", callback_data=f"craft:roll:{jid}")],
+        [InlineKeyboardButton(text="⬅️ Выбрать другую работу", callback_data="nav:craft")],
+    ])
+    await send_inline_screen(cb, "\n".join(lines), kb)
+
+
+@dp.callback_query(F.data.startswith("craft:roll:"))
+async def cb_craft_roll(cb: CallbackQuery) -> None:
+    jid = cb.data.split(":", 2)[2]
+    jtitle = CRAFTABLE_JOBS.get(jid)
+    if not jtitle:
+        await cb.answer("Работа не найдена.", show_alert=True)
+        return
+
+    user = await db.get_user(cb.from_user.id)
+    inv = dict(user["inventory"])
+
+    for res_id, req_qty in JOB_CRAFT_COST.items():
+        if int(inv.get(res_id, 0)) < int(req_qty):
+            await send_inline_screen(
+                cb,
+                f"❌ Не хватает ресурса: <b>{RESOURCES[res_id]['name']}</b> (нужно {req_qty}).\n"
+                f"Добывайте ресурсы на начальных работах (Шахта, Завод, Ферма).",
+                InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data=f"craft:job:{jid}")]]),
+            )
+            return
+
+    for res_id, req_qty in JOB_CRAFT_COST.items():
+        inv[res_id] = int(inv.get(res_id, 0)) - int(req_qty)
+        if inv[res_id] <= 0:
+            inv.pop(res_id, None)
+
+    rarity = roll_rarity(bool(user["has_pass"]))
+    item_id = make_job_craft_id(jid, rarity)
+    item_name = JOB_CRAFT_NAMES[jid][rarity]
+    eff = RARITY_EFFECTS[rarity]
+    inv[item_id] = int(inv.get(item_id, 0)) + 1
+
+    await db.save_user_fields(cb.from_user.id, {"inventory": inv})
+    text = (
+        f"🎉 <b>Крафт завершён!</b>\n"
+        f"Работа: <b>{jtitle}</b>\n"
+        f"Выпала редкость: <b>{rarity}</b>\n"
+        f"Предмет: <b>{item_name}</b> [<code>{item_id}</code>]\n"
+        f"Эффект на работе «{jtitle}»: ЗП <b>x{eff['work_mult']}</b>, КД <b>x{eff['cd_mult']}</b>."
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"🎲 Ещё крафт на «{jtitle}»", callback_data=f"craft:roll:{jid}")],
+        [InlineKeyboardButton(text="⬅️ К выбору работы", callback_data="nav:craft")],
+    ])
     await send_inline_screen(cb, text, kb)
 
 
@@ -577,19 +644,19 @@ async def cb_shop_usd(cb: CallbackQuery) -> None:
     user = await db.get_user(cb.from_user.id)
     lines = [
         f"💲 <b>Магазин за доллары ($)</b> | Баланс: <b>{user['usd']:,.2f} $</b>\n",
-        f"🎟 <b>Месячный пропуск</b> — <b>{MONTH_PASS_PRICE_USD} $</b> (30 дней: +15% крафт, выше ЗП, 15% вклад, ниже комиссии)",
+        f"🎟 <b>Месячный пропуск</b> — <b>{MONTH_PASS_PRICE_USD} $</b> (30 дней: лучшие шансы редкостей, выше ЗП, 15% вклад, ниже комиссии)",
         "<b>Легендарные крафт-предметы — 150 $:</b>",
     ]
     rows = [
         [InlineKeyboardButton(text=f"Купить Месячный пропуск ({MONTH_PASS_PRICE_USD}$)", callback_data="buy_usd:pass")],
     ]
-    for item_id, item in CRAFT_ITEMS.items():
+    for item_id, item in SHOP_CRAFT_ITEMS.items():
         if item["shop_usd"] == 150:
             lines.append(f"• {item['name']} — <b>150 $</b>")
             rows.append([InlineKeyboardButton(text=f"{item['name']} (150$)", callback_data=f"buy_usd:craft:{item_id}")])
 
     lines.append("\n<b>Мифические крафт-предметы — 500 $:</b>")
-    for item_id, item in CRAFT_ITEMS.items():
+    for item_id, item in SHOP_CRAFT_ITEMS.items():
         if item["shop_usd"] == 500:
             lines.append(f"• {item['name']} — <b>500 $</b>")
             rows.append([InlineKeyboardButton(text=f"{item['name']} (500$)", callback_data=f"buy_usd:craft:{item_id}")])
@@ -621,7 +688,7 @@ async def cb_buy_usd(cb: CallbackQuery) -> None:
 
     if kind == "craft":
         item_id = parts[2]
-        item = CRAFT_ITEMS.get(item_id)
+        item = SHOP_CRAFT_ITEMS.get(item_id)
         price = float(item["shop_usd"])
         if usd_bal < price:
             await send_inline_screen(cb, "❌ Недостаточно долларов.", InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="shop:usd")]]))
@@ -857,7 +924,7 @@ async def cb_mkt_sell_prompt(cb: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(GameStates.market_sell_input)
     await send_inline_screen(
         cb,
-        "Введите через пробел: <code>ID_предмета количество цена_в_рублях</code>\nПример: <code>cr_1 1 2500</code>",
+        "Введите через пробел: <code>ID_предмета количество цена_в_рублях</code>\nПример: <code>jcraft_job_builder_r1 1 2500</code>",
         InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="hub:market_list")]]),
     )
 
@@ -960,7 +1027,7 @@ async def cb_rent_create_prompt(cb: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(GameStates.rental_create_input)
     await send_inline_screen(
         cb,
-        "Введите через пробел: <code>ID_крафт_предмета цена_за_1_час длительность_в_часах</code>\nПример: <code>cr_1 500 4</code>",
+        "Введите через пробел: <code>ID_крафт_предмета цена_за_1_час длительность_в_часах</code>\nПример: <code>jcraft_job_builder_r1 500 4</code>",
         InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="hub:rentals")]]),
     )
 
@@ -1061,7 +1128,7 @@ async def menu_auction(message: Message, state: FSMContext) -> None:
         rows_db = await cur.fetchall()
 
     lines = [
-        f"🏛 <b>Аукцион лимитированных бизнесов</b>",
+        "🏛 <b>Аукцион лимитированных бизнесов</b>",
         f"Ставки принимаются в <b>рублях (₽)</b> и <b>долларах ($)</b> | Курс: <b>1 $ = {RUB_PER_USD:,.0f} ₽</b>\n",
     ]
     kb_rows = []
@@ -1120,7 +1187,6 @@ async def msg_auc_bid(message: Message, state: FSMContext) -> None:
         await message.answer("Валюта ставки должна быть RUB или USD.")
         return
 
-    # Переводим в валюту лота по курсу 1 $ = 2 000 ₽, если валюта ввода отличается от валюты лота
     if bid_curr == lot_curr:
         final_bid = raw_bid
     elif bid_curr == "USD" and lot_curr == "RUB":
@@ -1199,14 +1265,12 @@ async def menu_guides(message: Message, state: FSMContext) -> None:
         "━━━━━━━━━━━━━━━━━━━━\n"
         "💼 <b>Работы и ресурсы:</b>\n"
         "• Начальные работы: <b>Шахта</b>, <b>Завод</b>, <b>Ферма</b> — падают ресурсы\n"
-        "• Профессии: <b>Строитель</b>, <b>Дальнобойщик</b>, <b>Инкассатор</b>, <b>Автомеханик</b>, <b>Дилер</b>, <b>Хакер</b>\n"
+        "• Профессии для крафта: <b>Строитель</b>, <b>Дальнобойщик</b>, <b>Инкассатор</b>, <b>Автомеханик</b>, <b>Дилер</b>, <b>Хакер</b>\n"
         "• При провале основной зарплаты КД активируется в <b>100%</b> случаев\n\n"
-        "🔨 <b>Крафт и бизнесы:</b>\n"
-        "• 5 редкостей крафта: <b>Обычный</b>, <b>Редкий</b>, <b>Эпический</b>, <b>Легендарный</b>, <b>Мифический</b>\n"
-        "• Лимитированные бизнесы связаны с работами и дают бонус к выплатам и ресурсам\n\n"
-        "🏦 <b>Банк и пропуск:</b>\n"
-        "• Пополнение: <b>2%</b>, снятие: <b>3%</b>, вклад: <b>+10%</b> каждые 12ч (<b>+15%</b> с пропуском)\n"
-        "• Месячный пропуск (<b>1 000 $</b>): +15% крафт, +25% ЗП, -15% КД, 15% вклад, 2% комиссия рынка\n\n"
+        "🔨 <b>Крафт по работам (5 редкостей):</b>\n"
+        "• Выбираешь конкретную работу, а редкость (<b>Обычный, Редкий, Эпический, Легендарный, Мифический</b>) выпадает рандомно\n\n"
+        "🏢 <b>Лимитированные бизнесы:</b>\n"
+        "• Усиливают связанные работы и дают повышенный дроп ресурсов\n\n"
         "🏛 <b>Аукцион:</b>\n"
         "• Ставки в <b>рублях (₽)</b> и <b>долларах ($)</b>, курс: <b>1 $ = 2 000 ₽</b>"
     )
@@ -1264,7 +1328,7 @@ async def cb_adm_give_self_prompt(cb: CallbackQuery, state: FSMContext) -> None:
         "• <code>usd 500</code>\n"
         "• <code>stars 100</code>\n"
         "• <code>energy 100</code>\n"
-        "• <code>item cr_myth_1 1</code>\n"
+        "• <code>item res_iron 20</code>\n"
         "• <code>car car_prem_01</code>\n"
         "• <code>house house_c5 1</code>\n"
         "• <code>biz biz_cafe 1</code>",
@@ -1353,7 +1417,7 @@ async def cb_adm_give_other_prompt(cb: CallbackQuery, state: FSMContext) -> None
         "Формат: <code>ID_игрока тип аргументы...</code>\n"
         "Примеры:\n"
         "• <code>123456789 rub 100000</code>\n"
-        "• <code>123456789 item cr_leg_1 1</code>\n"
+        "• <code>123456789 item res_iron 10</code>\n"
         "• <code>123456789 car car_mid_01</code>",
         InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ В админку", callback_data="adm:back")]]),
     )
