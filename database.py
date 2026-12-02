@@ -1475,4 +1475,278 @@ class Database:
             return False, "❌ Игрок не найден."
         biz_map = dict(user.get("businesses") or {})
         if int(biz_map.get(biz_id, 0)) < 1:
-            return False, "❌ У вас нет этого лими
+            return False, "❌ У вас нет этого лимитированного бизнеса."
+
+        biz_map[biz_id] = int(biz_map[biz_id]) - 1
+        if biz_map[biz_id] <= 0:
+            biz_map.pop(biz_id, None)
+        await self.save_user_fields(seller_id, {"businesses": biz_map})
+
+        now = time.time()
+        starts_at = now + AUCTION_WAIT_SEC
+        ends_at = starts_at + AUCTION_BIDDING_SEC
+
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            aid = await conn.fetchval(
+                """
+                INSERT INTO auctions (
+                    seller_id, item_id, biz_name, currency, start_price, min_price,
+                    current_bid, highest_bidder_id, status, created_at, bidding_starts_at, bidding_ends_at, last_bid_at
+                ) VALUES ($1, $2, $3, $4, $5, $6, 0.0, 0, 'waiting_24h', $7, $8, $9, 0.0)
+                RETURNING auction_id
+                """,
+                seller_id,
+                biz_id,
+                f"{b['emoji']} {b['name']}",
+                curr,
+                min_price,
+                min_price,
+                now,
+                starts_at,
+                ends_at,
+            )
+
+        return True, f"🏛 Лот <b>#{aid}</b> («<b>{b['name']}</b>») выставлен! Старт через <b>24 часа</b>, торги <b>30 минут</b>."
+
+    async def create_craft_item_auction(self, seller_id: int, item_id: str, currency: str, min_price: float) -> Tuple[bool, str]:
+        if not self._is_craft_item(item_id):
+            return False, "❌ Это не крафт-предмет."
+        curr = currency.upper()
+        if curr not in ("RUB", "USD"):
+            return False, "❌ Валюта должна быть RUB или USD."
+        if min_price <= 0:
+            return False, "❌ Минимальная ставка должна быть больше 0."
+
+        user = await self.get_user(seller_id)
+        if not user:
+            return False, "❌ Игрок не найден."
+        inv = dict(user.get("inventory") or {})
+        if int(inv.get(item_id, 0)) < 1:
+            return False, "❌ У вас нет этого крафт-предмета в инвентаре."
+
+        inv[item_id] = int(inv[item_id]) - 1
+        if inv[item_id] <= 0:
+            inv.pop(item_id, None)
+        await self.save_user_fields(seller_id, {"inventory": inv})
+
+        item_name = get_all_items_catalog().get(item_id, {}).get("name", item_id)
+        now = time.time()
+        starts_at = now + AUCTION_WAIT_SEC
+        ends_at = starts_at + AUCTION_BIDDING_SEC
+
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            aid = await conn.fetchval(
+                """
+                INSERT INTO auctions (
+                    seller_id, item_id, biz_name, currency, start_price, min_price,
+                    current_bid, highest_bidder_id, status, created_at, bidding_starts_at, bidding_ends_at, last_bid_at
+                ) VALUES ($1, $2, $3, $4, $5, $6, 0.0, 0, 'waiting_24h', $7, $8, $9, 0.0)
+                RETURNING auction_id
+                """,
+                seller_id,
+                item_id,
+                f"🔨 {item_name}",
+                curr,
+                min_price,
+                min_price,
+                now,
+                starts_at,
+                ends_at,
+            )
+
+        return True, f"🏛 Крафт-лот <b>#{aid}</b> («<b>{item_name}</b>») выставлен! Старт через <b>24 часа</b>, торги <b>30 минут</b>."
+
+    async def place_auction_bid(self, bidder_id: int, auction_id: int, bid_amount: float) -> Tuple[bool, str, Optional[int]]:
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            auc = await conn.fetchrow("SELECT * FROM auctions WHERE auction_id = $1", auction_id)
+        if not auc:
+            return False, "❌ Аукцион не найден.", None
+
+        st = str(auc["status"])
+        if st == "waiting_24h":
+            return False, "⏳ Торги по этому лоту ещё не начались (ожидание 24 часов).", None
+        if st not in ("bidding_30m", "outbid_2m"):
+            return False, "❌ Торги по этому лоту уже завершены.", None
+
+        curr = str(auc["currency"])
+        min_p = float(auc["min_price"] or auc["start_price"] or 0.0)
+        cur_bid = float(auc["current_bid"] or 0.0)
+        required_min = min_p if cur_bid <= 0 else round(cur_bid * 1.01, 2)
+
+        if bid_amount < required_min:
+            sym = "₽" if curr == "RUB" else "$"
+            return False, f"❌ Минимальная ставка сейчас: <b>{required_min:,.2f} {sym}</b>.", None
+
+        bidder = await self.get_user(bidder_id)
+        if not bidder:
+            return False, "❌ Игрок не найден.", None
+
+        bal_field = "rub" if curr == "RUB" else "usd"
+        if float(bidder[bal_field]) < bid_amount:
+            sym = "₽" if curr == "RUB" else "$"
+            return False, f"❌ Недостаточно средств (нужно <b>{bid_amount:,.2f} {sym}</b>).", None
+
+        await self.save_user_fields(bidder_id, {bal_field: round(float(bidder[bal_field]) - bid_amount, 2)})
+
+        prev_bidder_id = int(auc["highest_bidder_id"] or 0)
+        if prev_bidder_id > 0 and cur_bid > 0:
+            prev_u = await self.get_user(prev_bidder_id)
+            if prev_u:
+                await self.save_user_fields(prev_bidder_id, {bal_field: round(float(prev_u[bal_field]) + cur_bid, 2)})
+
+        now = time.time()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE auctions
+                SET current_bid = $1, highest_bidder_id = $2, status = 'outbid_2m', last_bid_at = $3
+                WHERE auction_id = $4
+                """,
+                bid_amount,
+                bidder_id,
+                now,
+                auction_id,
+            )
+
+        sym = "₽" if curr == "RUB" else "$"
+        seller_id = int(auc["seller_id"] or 0)
+        return True, f"✅ Ставка <b>{bid_amount:,.2f} {sym}</b> принята! Таймер перебива: <b>2 минуты</b>.", seller_id
+
+    async def _return_unsold_auction_lot(self, auc: asyncpg.Record) -> None:
+        seller_id = int(auc["seller_id"] or 0)
+        item_id = str(auc["item_id"] or "")
+        if item_id in LIMITED_BIZ_IDS and seller_id <= 0:
+            now = time.time()
+            starts_at = now + AUCTION_WAIT_SEC
+            ends_at = starts_at + AUCTION_BIDDING_SEC
+            b = BUSINESSES[item_id]
+            min_p = float(b.get("min_auction_rub", b.get("price_rub", 500_000)))
+            pool = await self.get_pool()
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO auctions (
+                        seller_id, item_id, biz_name, currency, start_price, min_price,
+                        current_bid, highest_bidder_id, status, created_at, bidding_starts_at, bidding_ends_at, last_bid_at
+                    ) VALUES (0, $1, $2, 'RUB', $3, $4, 0.0, 0, 'waiting_24h', $5, $6, $7, 0.0)
+                    """,
+                    item_id,
+                    f"{b['emoji']} {b['name']}",
+                    min_p,
+                    min_p,
+                    now,
+                    starts_at,
+                    ends_at,
+                )
+            return
+
+        if seller_id <= 0 or not item_id:
+            return
+        seller = await self.get_user(seller_id)
+        if not seller:
+            return
+        if item_id in BUSINESSES:
+            biz_map = dict(seller.get("businesses") or {})
+            biz_map[item_id] = int(biz_map.get(item_id, 0)) + 1
+            await self.save_user_fields(seller_id, {"businesses": biz_map})
+        else:
+            inv = dict(seller.get("inventory") or {})
+            inv[item_id] = int(inv.get(item_id, 0)) + 1
+            await self.save_user_fields(seller_id, {"inventory": inv})
+
+    async def _finalize_sold_auction_lot(self, auc: asyncpg.Record) -> None:
+        winner_id = int(auc["highest_bidder_id"] or 0)
+        seller_id = int(auc["seller_id"] or 0)
+        item_id = str(auc["item_id"] or "")
+        curr = str(auc["currency"] or "RUB")
+        final_bid = float(auc["current_bid"] or 0.0)
+        bal_field = "rub" if curr == "RUB" else "usd"
+
+        if winner_id > 0:
+            winner = await self.get_user(winner_id)
+            if winner and item_id:
+                if item_id in BUSINESSES:
+                    biz_map = dict(winner.get("businesses") or {})
+                    biz_map[item_id] = int(biz_map.get(item_id, 0)) + 1
+                    await self.save_user_fields(winner_id, {"businesses": biz_map})
+                else:
+                    inv = dict(winner.get("inventory") or {})
+                    inv[item_id] = int(inv.get(item_id, 0)) + 1
+                    await self.save_user_fields(winner_id, {"inventory": inv})
+
+        if seller_id > 0 and final_bid > 0:
+            seller = await self.get_user(seller_id)
+            if seller:
+                await self.save_user_fields(seller_id, {bal_field: round(float(seller[bal_field]) + final_bid, 2)})
+
+    async def tick_auctions(self) -> List[Dict[str, object]]:
+        now = time.time()
+        notifications: List[Dict[str, object]] = []
+
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch("SELECT * FROM auctions WHERE status IN ('waiting_24h', 'bidding_30m', 'outbid_2m')")
+
+        for a in rows:
+            aid = int(a["auction_id"])
+            st = str(a["status"])
+            lot_title = str(a["biz_name"])
+            seller_id = int(a["seller_id"] or 0)
+            winner_id = int(a["highest_bidder_id"] or 0)
+            cur_bid = float(a["current_bid"] or 0.0)
+            sym = "₽" if str(a["currency"]) == "RUB" else "$"
+
+            if st == "waiting_24h" and now >= float(a["bidding_starts_at"] or 0):
+                async with pool.acquire() as conn:
+                    await conn.execute("UPDATE auctions SET status = 'bidding_30m' WHERE auction_id = $1", aid)
+                if seller_id > 0:
+                    notifications.append({
+                        "user_id": seller_id,
+                        "text": f"🟢 Начались торги по вашему лоту #{aid} (<b>{lot_title}</b>)! Окно ставок: <b>30 минут</b>.",
+                    })
+
+            elif st == "bidding_30m" and now >= float(a["bidding_ends_at"] or 0):
+                if winner_id <= 0 or cur_bid <= 0:
+                    await self._return_unsold_auction_lot(a)
+                    async with pool.acquire() as conn:
+                        await conn.execute("UPDATE auctions SET status = 'expired_returned' WHERE auction_id = $1", aid)
+                    if seller_id > 0:
+                        notifications.append({
+                            "user_id": seller_id,
+                            "text": f"↩️ По лоту #{aid} (<b>{lot_title}</b>) за 30 минут не поступило ставок. Лот возвращён вам и доступен для повторного выставления.",
+                        })
+                else:
+                    await self._finalize_sold_auction_lot(a)
+                    async with pool.acquire() as conn:
+                        await conn.execute("UPDATE auctions SET status = 'finished' WHERE auction_id = $1", aid)
+                    notifications.append({
+                        "user_id": winner_id,
+                        "text": f"🏆 Вы выиграли лот #{aid} (<b>{lot_title}</b>) за <b>{cur_bid:,.2f} {sym}</b>!",
+                    })
+                    if seller_id > 0:
+                        notifications.append({
+                            "user_id": seller_id,
+                            "text": f"💵 Ваш лот #{aid} (<b>{lot_title}</b>) продан за <b>{cur_bid:,.2f} {sym}</b>!",
+                        })
+
+            elif st == "outbid_2m":
+                last_bid_at = float(a["last_bid_at"] or now)
+                if (now - last_bid_at) >= AUCTION_OUTBID_WINDOW_SEC:
+                    await self._finalize_sold_auction_lot(a)
+                    async with pool.acquire() as conn:
+                        await conn.execute("UPDATE auctions SET status = 'finished' WHERE auction_id = $1", aid)
+                    if winner_id > 0:
+                        notifications.append({
+                            "user_id": winner_id,
+                            "text": f"🏆 Время перебива вышло — вы выиграли лот #{aid} (<b>{lot_title}</b>) за <b>{cur_bid:,.2f} {sym}</b>!",
+                        })
+                    if seller_id > 0:
+                        notifications.append({
+                            "user_id": seller_id,
+                            "text": f"💵 Лот #{aid} (<b>{lot_title}</b>) завершён! Выплата: <b>{cur_bid:,.2f} {sym}</b>.",
+                        })
+
+        return notifications
