@@ -13,7 +13,6 @@ USD_PER_STAR = 1.5         # 1 звезда = 1.5 $ (для пакетов/об�
 
 # Предметы крафта (обычные + легендарные по 150$ + мифические по 500$)
 CRAFT_ITEMS: Dict[str, Dict[str, Any]] = {
-    # Обычные / редкие / эпические (примеры с ID)
     "cr_1": {
         "id": "cr_1",
         "name": "Усиленная кирка",
@@ -152,14 +151,14 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "price_rub": 120000,
         "income_rub_per_cycle": 12000,
         "limited": True,
-        "limit": 50,  # Лимит 50
+        "limit": 50,
     },
     "biz_market": {
         "id": "biz_market",
         "name": "Маркет",
         "price_rub": 250000,
         "income_rub_per_cycle": 25000,
-        "limited": True,  # Доход от игроков -> лимитированный
+        "limited": True,
         "limit": 20,
     },
     "biz_factory": {
@@ -183,7 +182,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
 # Автосалон за рубли (3 класса):
 # Низкий класс: 15 машин (+1 рейтинг)
 # Средний класс: 20 машин (+3 рейтинг)
-# Премиум-класс: 10 машин (+8 рейтинг, цель ~1 неделя активной игры)
+# Премиум-класс: 10 машин (+8 рейтинг)
 CARS: Dict[str, Dict[str, Any]] = {}
 
 _low_names = [
@@ -234,8 +233,7 @@ for i, name in enumerate(_prem_names, start=1):
         "rating": 8,
     }
 
-# Дома (5 классов, не легендарные/мифические)
-# Лимиты покупок по классам: 5, 4, 3, 2, 1 (максимум 15 домов)
+# Дома (5 классов, лимиты покупок по классам: 5, 4, 3, 2, 1 — максимум 15 домов)
 HOUSES: Dict[str, Dict[str, Any]] = {
     "house_c1": {
         "id": "house_c1",
@@ -353,7 +351,7 @@ class Database:
                     item_name TEXT NOT NULL,
                     price_per_hour_rub REAL NOT NULL,
                     duration_hours INTEGER NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'open', -- open | active | finished
+                    status TEXT NOT NULL DEFAULT 'open',
                     started_at REAL,
                     ends_at REAL
                 );
@@ -363,12 +361,12 @@ class Database:
                     seller_id INTEGER NOT NULL,
                     biz_id TEXT NOT NULL,
                     biz_name TEXT NOT NULL,
-                    currency TEXT NOT NULL, -- 'RUB' or 'USD'
+                    currency TEXT NOT NULL,
                     start_price REAL NOT NULL,
                     current_bid REAL NOT NULL,
                     highest_bidder_id INTEGER,
                     ends_at REAL NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'active' -- active | closed
+                    status TEXT NOT NULL DEFAULT 'active'
                 );
             """)
             await db.commit()
@@ -393,7 +391,6 @@ class Database:
                     cur = await db.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
                     row = await cur.fetchone()
                 else:
-                    # Учитываем время онлайн в боте между действиями (кап 300 сек за один шаг)
                     elapsed = max(0.0, min(now - (row["last_seen_ts"] or now), 300.0))
                     new_online = int(row["online_seconds"]) + int(elapsed)
                     await db.execute(
@@ -459,7 +456,6 @@ class Database:
         return rating
 
     def calculate_house_work_bonus(self, user: Dict[str, Any]) -> float:
-        """Возвращает множитель зарплаты от домов (например, 1.25 = +25%)."""
         bonus_pct = 0.0
         for house_id, qty in user.get("houses", {}).items():
             house = HOUSES.get(house_id)
@@ -468,7 +464,6 @@ class Database:
         return 1.0 + (bonus_pct / 100.0)
 
     def calculate_craft_item_boosts(self, user: Dict[str, Any]) -> Tuple[float, float]:
-        """Возвращает (work_mult, cd_mult) от крафт-предметов в инвентаре."""
         work_mult = 1.0
         cd_mult = 1.0
         inv = user.get("inventory", {})
@@ -480,10 +475,6 @@ class Database:
         return work_mult, cd_mult
 
     async def accrue_bank_interest(self, user_id: int) -> Tuple[int, float]:
-        """
-        Каждые 12 часов начисляет +10% на вклад (или +15% при активном месячном пропуске).
-        Возвращает (число_начисленных_периодов, сумма_начислений).
-        """
         user = await self.get_user(user_id)
         if not user:
             return 0, 0.0
@@ -508,7 +499,6 @@ class Database:
         return periods, added
 
     async def count_limited_business_owners(self, biz_id: str) -> int:
-        """Считает, сколько лимитированных бизнесов данного типа уже куплено/выдано."""
         count = 0
         async with aiosqlite.connect(self.db_path) as db:
             db.row_factory = aiosqlite.Row
@@ -573,7 +563,6 @@ class Database:
                     return False, "Покупатель не найден."
                 buyer = self._row_to_user(buyer_row)
 
-                # Комиссия рынка: 5% обычно, 2% с месячным пропуском
                 fee_rate = 0.02 if buyer["has_pass"] else 0.05
                 total_cost = round(float(lot["price_rub"]) * (1.0 + fee_rate), 2)
                 if float(buyer["rub"]) < total_cost:
@@ -657,7 +646,6 @@ class Database:
         return True, f"Вы арендовали {r['item_name']} на {r['duration_hours']} ч.!"
 
     async def process_expired_rentals(self) -> None:
-        """Возвращает арендованные крафт-предметы владельцам по истечении срока."""
         now = time.time()
         async with self._lock:
             async with aiosqlite.connect(self.db_path) as db:
@@ -762,7 +750,6 @@ class Database:
                 if float(bidder[bal_field]) < bid_amount:
                     return False, f"Недостаточно средств ({curr})."
 
-                # Возвращаем ставку прошлому лидеру, если был
                 prev_bidder_id = auc["highest_bidder_id"]
                 prev_bid = float(auc["current_bid"])
                 if prev_bidder_id and prev_bidder_id != bidder_id:
@@ -771,7 +758,6 @@ class Database:
                         (prev_bid, prev_bidder_id),
                     )
 
-                # Списываем новую ставку с текущего лидера
                 await db.execute(
                     f"UPDATE users SET {bal_field} = {bal_field} - ? WHERE user_id = ?",
                     (bid_amount, bidder_id),
@@ -813,7 +799,6 @@ class Database:
                             (float(auc["current_bid"]), auc["seller_id"]),
                         )
                     else:
-                        # Никто не поставил — возвращаем бизнес продавцу
                         cur_s = await db.execute("SELECT businesses_json FROM users WHERE user_id = ?", (auc["seller_id"],))
                         s_row = await cur_s.fetchone()
                         if s_row:
