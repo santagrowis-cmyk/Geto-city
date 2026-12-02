@@ -6,60 +6,64 @@ import aiosqlite
 
 DB_NAME = "economy_game.db"
 
-# Курсы валют
 RUB_PER_USD = 2000.0
-STARS_PER_USD = 2.0        # 1 $ = 2 звезды
-USD_PER_STAR = 1.5         # 1 звезда = 1.5 $ (для пакетов/обмена)
+STARS_PER_USD = 2.0
+USD_PER_STAR = 1.5
 
-# Предметы крафта (обычные + легендарные по 150$ + мифические по 500$)
+RESOURCES: Dict[str, Dict[str, Any]] = {
+    "res_iron": {"id": "res_iron", "name": "Железная руда", "sell_rub": 150},
+    "res_gold": {"id": "res_gold", "name": "Золотой слиток", "sell_rub": 600},
+    "res_core": {"id": "res_core", "name": "Редкий сплав", "sell_rub": 1800},
+    "res_crop": {"id": "res_crop", "name": "Отборный урожай", "sell_rub": 180},
+    "res_parts": {"id": "res_parts", "name": "Заводские детали", "sell_rub": 450},
+}
+
 CRAFT_ITEMS: Dict[str, Dict[str, Any]] = {
     "cr_1": {
         "id": "cr_1",
         "name": "Усиленная кирка",
         "rarity": "Обычный",
         "shop_usd": None,
-        "work_mult": 1.05,
-        "cd_mult": 0.97,
-        "base_sell_rub": 1200,
+        "work_mult": 1.06,
+        "cd_mult": 0.96,
+        "base_sell_rub": 1500,
     },
     "cr_2": {
         "id": "cr_2",
         "name": "Инженерный набор",
         "rarity": "Редкий",
         "shop_usd": None,
-        "work_mult": 1.10,
-        "cd_mult": 0.95,
-        "base_sell_rub": 3500,
+        "work_mult": 1.12,
+        "cd_mult": 0.93,
+        "base_sell_rub": 4200,
     },
     "cr_3": {
         "id": "cr_3",
         "name": "Турбо-экзоскелет",
         "rarity": "Эпический",
         "shop_usd": None,
-        "work_mult": 1.18,
-        "cd_mult": 0.90,
-        "base_sell_rub": 9000,
+        "work_mult": 1.20,
+        "cd_mult": 0.88,
+        "base_sell_rub": 11000,
     },
-    # Легендарные крафт-предметы — 150 $ в магазине за $
     "cr_leg_1": {
         "id": "cr_leg_1",
         "name": "Хроно-бур «Атлант»",
         "rarity": "Легендарный",
         "shop_usd": 150,
-        "work_mult": 1.30,
-        "cd_mult": 0.85,
-        "base_sell_rub": 25000,
+        "work_mult": 1.32,
+        "cd_mult": 0.83,
+        "base_sell_rub": 28000,
     },
     "cr_leg_2": {
         "id": "cr_leg_2",
         "name": "Квантовый манипулятор",
         "rarity": "Легендарный",
         "shop_usd": 150,
-        "work_mult": 1.32,
-        "cd_mult": 0.84,
-        "base_sell_rub": 26000,
+        "work_mult": 1.35,
+        "cd_mult": 0.82,
+        "base_sell_rub": 30000,
     },
-    # Мифические крафт-предметы — 500 $ в магазине за $
     "cr_myth_1": {
         "id": "cr_myth_1",
         "name": "Ядро гипер-синтеза",
@@ -76,74 +80,131 @@ CRAFT_ITEMS: Dict[str, Dict[str, Any]] = {
         "shop_usd": 500,
         "work_mult": 1.60,
         "cd_mult": 0.72,
-        "base_sell_rub": 90000,
+        "base_sell_rub": 95000,
     },
 }
 
-# Хавчики (восстановление энергии)
+CRAFT_RECIPES: Dict[str, Dict[str, Any]] = {
+    "cr_1": {"chance": 85, "materials": {"res_iron": 4, "res_crop": 2}},
+    "cr_2": {"chance": 65, "materials": {"res_iron": 6, "res_parts": 3, "res_gold": 2}},
+    "cr_3": {"chance": 45, "materials": {"res_gold": 5, "res_parts": 5, "res_core": 2}},
+    "cr_leg_1": {"chance": 25, "materials": {"res_gold": 10, "res_core": 4}},
+    "cr_leg_2": {"chance": 22, "materials": {"res_gold": 12, "res_core": 5}},
+    "cr_myth_1": {"chance": 12, "materials": {"res_core": 10, "res_gold": 20}},
+    "cr_myth_2": {"chance": 10, "materials": {"res_core": 12, "res_gold": 25}},
+}
+
 FOOD_ITEMS: Dict[str, Dict[str, Any]] = {
     "food_1": {"id": "food_1", "name": "Шаурма «Бомба»", "energy": 25, "price_usd": 10, "price_rub": 2000},
     "food_2": {"id": "food_2", "name": "Стейк Прайм", "energy": 60, "price_usd": 22, "price_rub": 4500},
     "food_3": {"id": "food_3", "name": "Эликсир бодрости", "energy": 100, "price_usd": 35, "price_rub": 7000},
 }
 
-# Ресурсы для крафта / скупщика
-RESOURCES: Dict[str, Dict[str, Any]] = {
-    "res_iron": {"id": "res_iron", "name": "Железная руда", "sell_rub": 150},
-    "res_gold": {"id": "res_gold", "name": "Золотой слиток", "sell_rub": 600},
-    "res_core": {"id": "res_core", "name": "Редкий сплав", "sell_rub": 1800},
-}
-
-# Рецепты крафта: output_item_id -> {"chance": %, "materials": {res_id: qty}}
-CRAFT_RECIPES: Dict[str, Dict[str, Any]] = {
-    "cr_1": {"chance": 85, "materials": {"res_iron": 5}},
-    "cr_2": {"chance": 65, "materials": {"res_iron": 8, "res_gold": 3}},
-    "cr_3": {"chance": 45, "materials": {"res_gold": 6, "res_core": 2}},
-    "cr_leg_1": {"chance": 25, "materials": {"res_gold": 12, "res_core": 5}},
-    "cr_leg_2": {"chance": 22, "materials": {"res_gold": 15, "res_core": 6}},
-    "cr_myth_1": {"chance": 12, "materials": {"res_core": 12, "res_gold": 25}},
-    "cr_myth_2": {"chance": 10, "materials": {"res_core": 15, "res_gold": 30}},
-}
-
-# Работы: base_pay_rub, success_chance (%), energy_cost, cooldown_sec
+# Начальные работы (шахта, завод, ферма — с них падают ресурсы) + профессии
 JOBS: Dict[str, Dict[str, Any]] = {
-    "job_loader": {
-        "id": "job_loader",
-        "name": "Грузчик на складе",
-        "pay_rub": 2500,
-        "success_chance": 80,
-        "energy": 15,
+    "job_mine": {
+        "id": "job_mine",
+        "name": "Шахта",
+        "starter": True,
+        "pay_rub": 2200,
+        "success_chance": 85,
+        "energy": 12,
+        "cd": 25,
+        "drops": ["res_iron", "res_gold", "res_core"],
+    },
+    "job_factory": {
+        "id": "job_factory",
+        "name": "Завод",
+        "starter": True,
+        "pay_rub": 2600,
+        "success_chance": 85,
+        "energy": 14,
         "cd": 30,
+        "drops": ["res_parts", "res_iron", "res_core"],
+    },
+    "job_farm": {
+        "id": "job_farm",
+        "name": "Ферма",
+        "starter": True,
+        "pay_rub": 2000,
+        "success_chance": 88,
+        "energy": 10,
+        "cd": 20,
+        "drops": ["res_crop", "res_iron"],
+    },
+    "job_builder": {
+        "id": "job_builder",
+        "name": "Строитель",
+        "starter": False,
+        "pay_rub": 5500,
+        "success_chance": 78,
+        "energy": 20,
+        "cd": 45,
+        "drops": ["res_iron", "res_parts"],
+    },
+    "job_trucker": {
+        "id": "job_trucker",
+        "name": "Дальнобойщик",
+        "starter": False,
+        "pay_rub": 8500,
+        "success_chance": 75,
+        "energy": 25,
+        "cd": 60,
+        "drops": ["res_parts", "res_gold"],
+    },
+    "job_collector": {
+        "id": "job_collector",
+        "name": "Инкассатор",
+        "starter": False,
+        "pay_rub": 12000,
+        "success_chance": 70,
+        "energy": 28,
+        "cd": 75,
+        "drops": ["res_gold", "res_core"],
     },
     "job_mechanic": {
         "id": "job_mechanic",
         "name": "Автомеханик",
-        "pay_rub": 7500,
-        "success_chance": 70,
-        "energy": 25,
-        "cd": 60,
+        "starter": False,
+        "pay_rub": 9500,
+        "success_chance": 76,
+        "energy": 22,
+        "cd": 55,
+        "drops": ["res_parts", "res_iron"],
     },
-    "job_architect": {
-        "id": "job_architect",
-        "name": "Главный инженер",
+    "job_dealer": {
+        "id": "job_dealer",
+        "name": "Дилер",
+        "starter": False,
+        "pay_rub": 16500,
+        "success_chance": 65,
+        "energy": 32,
+        "cd": 90,
+        "drops": ["res_gold", "res_core"],
+    },
+    "job_hacker": {
+        "id": "job_hacker",
+        "name": "Хакер",
+        "starter": False,
         "pay_rub": 22000,
         "success_chance": 60,
-        "energy": 40,
-        "cd": 120,
+        "energy": 35,
+        "cd": 110,
+        "drops": ["res_core", "res_gold"],
     },
 }
 
-# Бизнесы:
-# limited=True -> доход идёт от игроков (включая маркет)
-# limited=False -> доход не от игроков
+# Лимитированные бизнесы связаны с работами (дают бонус к выплатам и шанс доп. ресурса на работе)
 BUSINESSES: Dict[str, Dict[str, Any]] = {
-    "biz_kiosk": {
-        "id": "biz_kiosk",
-        "name": "Ларёк у метро",
-        "price_rub": 40000,
-        "income_rub_per_cycle": 3500,
-        "limited": False,
-        "limit": None,
+    "biz_mine_corp": {
+        "id": "biz_mine_corp",
+        "name": "Горнодобывающий синдикат",
+        "price_rub": 150000,
+        "income_rub_per_cycle": 14000,
+        "limited": True,
+        "limit": 30,
+        "linked_jobs": ["job_mine", "job_builder"],
+        "work_bonus_pct": 12,
     },
     "biz_cafe": {
         "id": "biz_cafe",
@@ -152,6 +213,8 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "income_rub_per_cycle": 12000,
         "limited": True,
         "limit": 50,
+        "linked_jobs": ["job_farm", "job_trucker"],
+        "work_bonus_pct": 10,
     },
     "biz_market": {
         "id": "biz_market",
@@ -160,6 +223,38 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "income_rub_per_cycle": 25000,
         "limited": True,
         "limit": 20,
+        "linked_jobs": ["job_dealer", "job_collector"],
+        "work_bonus_pct": 15,
+    },
+    "biz_auto_hub": {
+        "id": "biz_auto_hub",
+        "name": "Автотехцентр",
+        "price_rub": 380000,
+        "income_rub_per_cycle": 36000,
+        "limited": True,
+        "limit": 15,
+        "linked_jobs": ["job_mechanic", "job_trucker"],
+        "work_bonus_pct": 18,
+    },
+    "biz_cyber_lab": {
+        "id": "biz_cyber_lab",
+        "name": "Кибер-лаборатория",
+        "price_rub": 650000,
+        "income_rub_per_cycle": 62000,
+        "limited": True,
+        "limit": 10,
+        "linked_jobs": ["job_hacker", "job_collector"],
+        "work_bonus_pct": 22,
+    },
+    "biz_kiosk": {
+        "id": "biz_kiosk",
+        "name": "Ларёк у метро",
+        "price_rub": 40000,
+        "income_rub_per_cycle": 3500,
+        "limited": False,
+        "limit": None,
+        "linked_jobs": [],
+        "work_bonus_pct": 0,
     },
     "biz_factory": {
         "id": "biz_factory",
@@ -168,27 +263,17 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "income_rub_per_cycle": 48000,
         "limited": False,
         "limit": None,
-    },
-    "biz_mall": {
-        "id": "biz_mall",
-        "name": "Торговый центр",
-        "price_rub": 950000,
-        "income_rub_per_cycle": 90000,
-        "limited": True,
-        "limit": 10,
+        "linked_jobs": [],
+        "work_bonus_pct": 0,
     },
 }
 
-# Автосалон за рубли (3 класса):
-# Низкий класс: 15 машин (+1 рейтинг)
-# Средний класс: 20 машин (+3 рейтинг)
-# Премиум-класс: 10 машин (+8 рейтинг)
 CARS: Dict[str, Dict[str, Any]] = {}
 
 _low_names = [
     "Lada Granta", "ВАЗ-2114", "Daewoo Nexia", "Chevrolet Cobalt", "Renault Logan",
     "Hyundai Solaris", "Kia Rio", "Volkswagen Polo", "Skoda Rapid", "Nissan Almera",
-    "Toyota Corolla E150", "Ford Focus II", "Mazda 3 BK", "Opel Astra H", "Mitsubishi Lancer IX"
+    "Toyota Corolla E150", "Ford Focus II", "Mazda 3 BK", "Opel Astra H", "Mitsubishi Lancer IX",
 ]
 for i, name in enumerate(_low_names, start=1):
     CARS[f"car_low_{i:02d}"] = {
@@ -205,7 +290,7 @@ _mid_names = [
     "BMW E39 530i", "Mercedes-Benz W211", "Audi A6 C6", "Volkswagen Golf GTI", "Toyota Camry XV50",
     "Honda Accord VIII", "Mazda 6 GJ", "Subaru WRX", "Lexus IS250", "Infiniti G35",
     "Volvo S60", "Peugeot 508", "Kia Stinger", "Hyundai Sonata DN8", "Skoda Octavia A8",
-    "Ford Mustang EcoBoost", "Dodge Charger SXT", "Jeep Grand Cherokee", "Nissan 350Z", "Audi S4 B8"
+    "Ford Mustang EcoBoost", "Dodge Charger SXT", "Jeep Grand Cherokee", "Nissan 350Z", "Audi S4 B8",
 ]
 for i, name in enumerate(_mid_names, start=1):
     CARS[f"car_mid_{i:02d}"] = {
@@ -220,7 +305,7 @@ for i, name in enumerate(_mid_names, start=1):
 
 _prem_names = [
     "Porsche 911 Carrera", "Mercedes-AMG GT 63", "BMW M5 F90", "Audi RS6 Avant", "Lamborghini Huracan",
-    "Ferrari F8 Tributo", "Porsche Panamera Turbo S", "Range Rover Autobiography", "Aston Martin Vantage", "McLaren 720S"
+    "Ferrari F8 Tributo", "Porsche Panamera Turbo S", "Range Rover Autobiography", "Aston Martin Vantage", "McLaren 720S",
 ]
 for i, name in enumerate(_prem_names, start=1):
     CARS[f"car_prem_{i:02d}"] = {
@@ -233,7 +318,6 @@ for i, name in enumerate(_prem_names, start=1):
         "rating": 8,
     }
 
-# Дома (5 классов, лимиты покупок по классам: 5, 4, 3, 2, 1 — максимум 15 домов)
 HOUSES: Dict[str, Dict[str, Any]] = {
     "house_c1": {
         "id": "house_c1",
@@ -287,7 +371,6 @@ MONTH_PASS_DURATION_SEC = 30 * 24 * 3600
 
 
 def get_all_items_catalog() -> Dict[str, Dict[str, Any]]:
-    """Единый справочник всех предметов с ID для админки."""
     catalog: Dict[str, Dict[str, Any]] = {}
     for k, v in CRAFT_ITEMS.items():
         catalog[k] = {**v, "category": "craft"}
@@ -463,6 +546,19 @@ class Database:
                 bonus_pct += float(house["work_bonus_pct"]) * int(qty)
         return 1.0 + (bonus_pct / 100.0)
 
+    def calculate_limited_biz_work_bonus(self, user: Dict[str, Any], job_id: str) -> Tuple[float, bool]:
+        """Возвращает (множитель выплаты, есть ли бонус доп. ресурса) от лимитированных бизнесов для конкретной работы."""
+        bonus_pct = 0.0
+        has_linked = False
+        for biz_id, qty in user.get("businesses", {}).items():
+            if int(qty) <= 0:
+                continue
+            biz = BUSINESSES.get(biz_id)
+            if biz and biz.get("limited") and job_id in biz.get("linked_jobs", []):
+                has_linked = True
+                bonus_pct += float(biz.get("work_bonus_pct", 0)) * int(qty)
+        return 1.0 + (bonus_pct / 100.0), has_linked
+
     def calculate_craft_item_boosts(self, user: Dict[str, Any]) -> Tuple[float, float]:
         work_mult = 1.0
         cd_mult = 1.0
@@ -526,8 +622,8 @@ class Database:
         if not user:
             return False, "Пользователь не найден."
         inv = user["inventory"]
-        if int(inv.get(item_id, 0)) < qty:
-            return False, "Недостаточно предметов в инвентаре."
+        if int(inv.get(item_id, 0)) < qty or qty <= 0 or price_rub <= 0:
+            return False, "Проверьте количество, цену и наличие предмета в инвентаре."
 
         inv[item_id] = int(inv.get(item_id, 0)) - qty
         if inv[item_id] <= 0:
@@ -692,7 +788,7 @@ class Database:
         self, seller_id: int, biz_id: str, currency: str, start_price: float, duration_hours: int = 24
     ) -> Tuple[bool, str]:
         biz = BUSINESSES.get(biz_id)
-        if not biz or not biz["limited"]:
+        if not biz or not biz.get("limited"):
             return False, "На аукцион можно выставлять только лимитированные бизнесы."
         currency = currency.upper()
         if currency not in ("RUB", "USD"):
@@ -726,6 +822,7 @@ class Database:
         return True, f"Бизнес «{biz['name']}» выставлен на аукцион ({currency})!"
 
     async def place_auction_bid(self, bidder_id: int, auction_id: int, bid_amount: float) -> Tuple[bool, str]:
+        """Принимает ставку в рублях (RUB) или долларах (USD) с пересчётом по курсу 1 $ = 2 000 ₽."""
         now = time.time()
         async with self._lock:
             async with aiosqlite.connect(self.db_path) as db:
@@ -738,8 +835,8 @@ class Database:
                     return False, "Время аукциона истекло."
                 if auc["seller_id"] == bidder_id:
                     return False, "Нельзя ставить на свой лот."
-                if bid_amount <= float(auc["current_bid"]):
-                    return False, f"Ставка должна быть выше текущей ({auc['current_bid']})."
+                if bid_amount <= 0:
+                    return False, "Ставка должна быть больше 0."
 
                 cur_u = await db.execute("SELECT * FROM users WHERE user_id = ?", (bidder_id,))
                 u_row = await cur_u.fetchone()
@@ -747,8 +844,33 @@ class Database:
 
                 curr = auc["currency"]
                 bal_field = "rub" if curr == "RUB" else "usd"
-                if float(bidder[bal_field]) < bid_amount:
-                    return False, f"Недостаточно средств ({curr})."
+                curr_label = "₽" if curr == "RUB" else "$"
+
+                # Если ставка введена в другой валюте — конвертируем в валюту лота по курсу 1 $ = 2000 ₽
+                user_rub = float(bidder["rub"])
+                user_usd = float(bidder["usd"])
+                if float(bidder[bal_field]) >= bid_amount:
+                    effective_bid = bid_amount
+                    pay_currency = curr
+                else:
+                    # Пробуем оплатить альтернативной валютой по курсу 2000
+                    if curr == "RUB":
+                        alt_usd_needed = bid_amount / RUB_PER_USD
+                        if user_usd >= alt_usd_needed:
+                            effective_bid = bid_amount
+                            pay_currency = "USD_CONVERTED"
+                        else:
+                            return False, f"Недостаточно средств (нужно {bid_amount:,.2f} ₽ или {alt_usd_needed:,.2f} $)."
+                    else:
+                        alt_rub_needed = bid_amount * RUB_PER_USD
+                        if user_rub >= alt_rub_needed:
+                            effective_bid = bid_amount
+                            pay_currency = "RUB_CONVERTED"
+                        else:
+                            return False, f"Недостаточно средств (нужно {bid_amount:,.2f} $ или {alt_rub_needed:,.2f} ₽)."
+
+                if effective_bid <= float(auc["current_bid"]):
+                    return False, f"Ставка должна быть выше текущей ({float(auc['current_bid']):,.2f} {curr_label})."
 
                 prev_bidder_id = auc["highest_bidder_id"]
                 prev_bid = float(auc["current_bid"])
@@ -758,20 +880,34 @@ class Database:
                         (prev_bid, prev_bidder_id),
                     )
 
-                await db.execute(
-                    f"UPDATE users SET {bal_field} = {bal_field} - ? WHERE user_id = ?",
-                    (bid_amount, bidder_id),
-                )
+                if pay_currency == curr:
+                    await db.execute(
+                        f"UPDATE users SET {bal_field} = {bal_field} - ? WHERE user_id = ?",
+                        (effective_bid, bidder_id),
+                    )
+                elif pay_currency == "USD_CONVERTED":
+                    usd_spent = round(effective_bid / RUB_PER_USD, 2)
+                    await db.execute(
+                        "UPDATE users SET usd = usd - ? WHERE user_id = ?",
+                        (usd_spent, bidder_id),
+                    )
+                elif pay_currency == "RUB_CONVERTED":
+                    rub_spent = round(effective_bid * RUB_PER_USD, 2)
+                    await db.execute(
+                        "UPDATE users SET rub = rub - ? WHERE user_id = ?",
+                        (rub_spent, bidder_id),
+                    )
+
                 await db.execute(
                     """
                     UPDATE auctions
                     SET current_bid = ?, highest_bidder_id = ?
                     WHERE auction_id = ?
                     """,
-                    (bid_amount, bidder_id, auction_id),
+                    (effective_bid, bidder_id, auction_id),
                 )
                 await db.commit()
-        return True, f"Ставка {bid_amount} {curr} принята!"
+        return True, f"Ставка {effective_bid:,.2f} {curr_label} принята!"
 
     async def settle_finished_auctions(self) -> None:
         now = time.time()
