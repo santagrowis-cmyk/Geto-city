@@ -23,7 +23,6 @@ from aiogram.types import (
 from database import (
     AUCTION_BID_WINDOW_SEC,
     AUCTION_OUTBID_WINDOW_SEC,
-    AUCTION_WAIT_SEC,
     BUSINESSES,
     CARS,
     CRAFTABLE_JOBS,
@@ -33,6 +32,9 @@ from database import (
     JOB_CRAFT_NAMES,
     JOB_EMOJI,
     JOBS,
+    LEVEL_BONUSES,
+    LEVEL_XP_THRESHOLDS,
+    MAX_LEVEL,
     MONTH_PASS_DURATION_SEC,
     MONTH_PASS_PRICE_USD,
     RARITIES_ORDER,
@@ -71,7 +73,6 @@ class GameStates(StatesGroup):
     admin_give_other = State()
 
 
-# Активные сессии Блэкджека в памяти: user_id -> state dict
 ACTIVE_BJ: Dict[int, Dict[str, object]] = {}
 
 
@@ -138,6 +139,11 @@ def roll_rarity(has_pass: bool) -> str:
 
 def build_profile_text_and_kb(user: dict) -> tuple[str, InlineKeyboardMarkup]:
     rating = db.calculate_rating(user)
+    lvl = int(user["level"])
+    xp = int(user["xp"])
+    next_xp = LEVEL_XP_THRESHOLDS.get(min(MAX_LEVEL, lvl + 1), LEVEL_XP_THRESHOLDS[MAX_LEVEL])
+    xp_line = f"{xp} / {next_xp} XP" if lvl < MAX_LEVEL else f"{xp} XP (МАКС)"
+
     pass_status = (
         f"активен ({format_duration(float(user['pass_until']) - time.time())})"
         if user["has_pass"]
@@ -154,6 +160,7 @@ def build_profile_text_and_kb(user: dict) -> tuple[str, InlineKeyboardMarkup]:
     text = (
         f"👤 <b>Профиль: {user['full_name']}</b> (<code>{user['user_id']}</code>)\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"🎖 Уровень: <b>{lvl}</b> ({xp_line})\n"
         f"💵 Рубли: <b>{user['rub']:,.2f} ₽</b>\n"
         f"💲 Доллары: <b>{user['usd']:,.2f} $</b>\n"
         f"⭐ Звёзды: <b>{user['stars']}</b>\n"
@@ -338,40 +345,48 @@ async def msg_bank_withdraw(message: Message, state: FSMContext) -> None:
     await show_bank_screen(message, message.from_user.id)
 
 
-# ================= РАБОТЫ (КОМПАКТНО + СМАЙЛИКИ НА КАЖДОЙ КНОПКЕ) =================
+# ================= РАБОТЫ (УРОВНИ 1–20, ДИАПАЗОН ЗП, ПРОЦЕСС С УДАЛЕНИЕМ МЕНЮ) =================
 
-def build_jobs_text_and_kb(user: dict) -> tuple[str, InlineKeyboardMarkup]:
-    rookie_btns: List[InlineKeyboardButton] = []
-    main_btns: List[InlineKeyboardButton] = []
+def _jobs_tier_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🌱 Работы для новичков", callback_data="jobs:tier:rookie")],
+        [InlineKeyboardButton(text="🔥 Основные работы", callback_data="jobs:tier:main")],
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data="jobs:close")],
+    ])
 
-    lines = [
-        "💼 <b>Работы</b>",
-        f"🌱 Новички: <b>{user['rookie_energy']}/{user['rookie_max_energy']}</b> | 🔥 Основа: <b>{user['main_energy']}/{user['main_max_energy']}</b>",
-        "<i>При провале зарплаты КД всё равно срабатывает.</i>\n",
-        "<b>🌱 Новички (дроп ресурсов):</b>",
-    ]
-    for jid, j in JOBS.items():
-        if j.get("tier") == "rookie":
-            em = j["emoji"]
-            lines.append(f"{em} <b>{j['name']}</b> — {j['pay_rub']:,} ₽ | {j['success_chance']}% | -{j['energy']} 🌱 | {j['cd']}с")
-            rookie_btns.append(InlineKeyboardButton(text=f"{em} {j['name']}", callback_data=f"work:run:{jid}"))
 
-    lines.append("\n<b>🔥 Основа:</b>")
-    for jid, j in JOBS.items():
-        if j.get("tier") == "main":
-            em = j["emoji"]
-            lines.append(f"{em} <b>{j['name']}</b> — {j['pay_rub']:,} ₽ | {j['success_chance']}% | -{j['energy']} 🔥 | {j['cd']}с")
-            main_btns.append(InlineKeyboardButton(text=f"{em} {j['name']}", callback_data=f"work:run:{jid}"))
-
+def _jobs_list_kb(tier: str, user_level: int) -> InlineKeyboardMarkup:
     rows: List[List[InlineKeyboardButton]] = []
-    # Новички в 2 колонки
-    for i in range(0, len(rookie_btns), 2):
-        rows.append(rookie_btns[i:i + 2])
-    # Основа в 2 колонки
-    for i in range(0, len(main_btns), 2):
-        rows.append(main_btns[i:i + 2])
+    for jid, j in JOBS.items():
+        if j.get("tier") == tier:
+            req = int(j["req_level"])
+            lock = "🔒 " if user_level < req else ""
+            rows.append([
+                InlineKeyboardButton(
+                    text=f"{lock}{j['emoji']} {j['name']} (ур. {req})",
+                    callback_data=f"jobs:view:{jid}",
+                )
+            ])
+    rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="jobs:root")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
-    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
+
+def _job_detail_kb(job: dict, user_level: int) -> InlineKeyboardMarkup:
+    jid = job["id"]
+    req = int(job["req_level"])
+    rows: List[List[InlineKeyboardButton]] = []
+    if user_level >= req:
+        rows.append([
+            InlineKeyboardButton(
+                text=f"{job['emoji']} {job['action_label']}",
+                callback_data=f"jobs:act:{jid}",
+            )
+        ])
+    rows.append([
+        InlineKeyboardButton(text="⬅️ Назад", callback_data=f"jobs:tier:{job['tier']}"),
+        InlineKeyboardButton(text="🏠 В главное меню", callback_data="jobs:close"),
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 @dp.message(F.text == "💼 Работы")
@@ -379,120 +394,125 @@ async def menu_jobs(message: Message, state: FSMContext) -> None:
     await state.clear()
     await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
     user = await db.get_user(message.from_user.id)
-    text, kb = build_jobs_text_and_kb(user)
-    await send_fast(message, text, kb)
+    now = time.time()
+
+    active_ends = float(user.get("active_job_ends_at") or 0.0)
+    if user.get("active_job_id") and active_ends > now:
+        rem = max(1, int(active_ends - now))
+        cur_job = JOBS.get(str(user["active_job_id"]))
+        jname = f"{cur_job['emoji']} {cur_job['name']}" if cur_job else "работа"
+        await message.answer(
+            f"⏳ Идёт работа «<b>{jname}</b>»! Время ожидания: <b>{rem} сек.</b>\n"
+            f"Вы не сможете работать, пока не закончится время.",
+            parse_mode="HTML",
+        )
+        return
+
+    lvl = int(user["level"])
+    xp = int(user["xp"])
+    text = (
+        f"💼 <b>Работы</b> | Уровень: <b>{lvl}</b> (<b>{xp} XP</b>)\n"
+        f"🌱 Выносливость новичков: <b>{user['rookie_energy']}/{user['rookie_max_energy']}</b>\n"
+        f"🔥 Выносливость основы: <b>{user['main_energy']}/{user['main_max_energy']}</b>\n\n"
+        f"Выберите категорию:"
+    )
+    await send_fast(message, text, _jobs_tier_kb())
 
 
-@dp.callback_query(F.data.startswith("work:run:"))
-async def cb_work_run(cb: CallbackQuery) -> None:
+@dp.callback_query(F.data == "jobs:close")
+async def cb_jobs_close(cb: CallbackQuery) -> None:
     try:
         await cb.answer()
+        await cb.message.delete()
+    except Exception:
+        pass
+    await cb.message.answer("🏠 Главное меню", reply_markup=main_reply_kb())
+
+
+@dp.callback_query(F.data == "jobs:root")
+async def cb_jobs_root(cb: CallbackQuery) -> None:
+    user = await db.get_user(cb.from_user.id)
+    lvl = int(user["level"])
+    xp = int(user["xp"])
+    text = (
+        f"💼 <b>Работы</b> | Уровень: <b>{lvl}</b> (<b>{xp} XP</b>)\n"
+        f"🌱 Выносливость новичков: <b>{user['rookie_energy']}/{user['rookie_max_energy']}</b>\n"
+        f"🔥 Выносливость основы: <b>{user['main_energy']}/{user['main_max_energy']}</b>\n\n"
+        f"Выберите категорию:"
+    )
+    await send_fast(cb, text, _jobs_tier_kb())
+
+
+@dp.callback_query(F.data.startswith("jobs:tier:"))
+async def cb_jobs_tier(cb: CallbackQuery) -> None:
+    tier = cb.data.split(":", 2)[2]
+    user = await db.get_user(cb.from_user.id)
+    lvl = int(user["level"])
+    title = "🌱 <b>Работы для новичков</b>" if tier == "rookie" else "🔥 <b>Основные работы</b>"
+    await send_fast(cb, f"{title}\nВаш уровень: <b>{lvl}</b>", _jobs_list_kb(tier, lvl))
+
+
+@dp.callback_query(F.data.startswith("jobs:view:"))
+async def cb_job_view(cb: CallbackQuery) -> None:
+    jid = cb.data.split(":", 2)[2]
+    job = JOBS.get(jid)
+    if not job:
+        return
+    user = await db.get_user(cb.from_user.id)
+    lvl = int(user["level"])
+    req = int(job["req_level"])
+    st_icon = "🌱" if job.get("tier") == "rookie" else "🔥"
+
+    status_line = "🔓 Доступно" if lvl >= req else f"🔒 Откроется на <b>{req} уровне</b> (у вас {lvl})"
+    text = (
+        f"{job['emoji']} <b>{job['name']}</b> ({status_line})\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"💵 Зарплата: <b>{job['pay_min']:,} – {job['pay_max']:,} ₽</b>\n"
+        f"⏱ Время процесса: <b>{job['duration_sec']} сек.</b>\n"
+        f"✨ Опыт за смену: <b>+{job['xp_gain']} XP</b>\n"
+        f"{st_icon} Затраты энергии: <b>-{job['energy']}</b>\n"
+        f"🎯 Шанс успеха: <b>{job['success_chance']}%</b>"
+    )
+    await send_fast(cb, text, _job_detail_kb(job, lvl))
+
+
+async def _run_job_background(bot: Bot, user_id: int, job_id: str, duration_sec: float) -> None:
+    try:
+        await asyncio.sleep(duration_sec)
+        _, result_text = await db.complete_job_process(user_id, job_id)
+        await bot.send_message(user_id, result_text, parse_mode="HTML")
     except Exception:
         pass
 
+
+@dp.callback_query(F.data.startswith("jobs:act:"))
+async def cb_job_act(cb: CallbackQuery) -> None:
     jid = cb.data.split(":", 2)[2]
     job = JOBS.get(jid)
     if not job:
         return
 
-    await db.ensure_user(cb.from_user.id, cb.from_user.username or "", cb.from_user.full_name or "Игрок")
-    user = await db.get_user(cb.from_user.id)
-    now = time.time()
-
-    if float(user["work_cd_until"]) > now:
-        rem = float(user["work_cd_until"]) - now
-        await cb.message.answer(
-            f"⏳ Вы ещё на кулдауне! Осталось: <b>{format_duration(rem)}</b>.",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💼 К работам", callback_data="work:back")]]),
-            parse_mode="HTML",
-        )
+    ok, err_msg = await db.start_job_process(cb.from_user.id, jid)
+    if not ok:
+        await send_fast(cb, err_msg, alert=True)
         return
 
-    is_rookie = job.get("tier") == "rookie"
-    stamina_field = "rookie_energy" if is_rookie else "main_energy"
-    stamina_label = "выносливости новичков" if is_rookie else "выносливости основы"
-    cur_stamina = int(user[stamina_field])
-    need_stamina = int(job["energy"])
+    try:
+        await cb.answer()
+        await cb.message.delete()
+    except Exception:
+        pass
 
-    if cur_stamina < need_stamina:
-        await cb.message.answer(
-            f"⚡ Недостаточно {stamina_label} (нужно <b>{need_stamina}</b>, у вас <b>{cur_stamina}</b>). Загляните в магазин за хавчиками.",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="💼 К работам", callback_data="work:back")]]),
-            parse_mode="HTML",
-        )
-        return
-
-    item_work_mult, item_cd_mult = db.calculate_craft_item_boosts(user, jid)
-    rent_work_mult, rent_cd_mult = await db.get_user_active_rental_boosts(cb.from_user.id, jid)
-    house_work_mult = db.calculate_house_work_bonus(user)
-    pass_pay_mult = 1.25 if user["has_pass"] else 1.0
-    pass_cd_mult = 0.85 if user["has_pass"] else 1.0
-
-    final_cd = max(5.0, float(job["cd"]) * item_cd_mult * rent_cd_mult * pass_cd_mult)
-    new_stamina = cur_stamina - need_stamina
-    new_spent = int(user["spent_energy"]) + need_stamina
-
-    success = random.randint(1, 100) <= int(job["success_chance"])
-    em = job["emoji"]
-    if success:
-        pay = round(
-            float(job["pay_rub"]) * item_work_mult * rent_work_mult * house_work_mult * pass_pay_mult,
-            2,
-        )
-        inv = dict(user["inventory"])
-        drops_pool = job.get("drops") or list(RESOURCES.keys())
-        drop_count = 2 if is_rookie else 1
-        dropped_items: List[str] = []
-        for _ in range(drop_count):
-            rid = random.choice(drops_pool)
-            inv[rid] = int(inv.get(rid, 0)) + 1
-            dropped_items.append(RESOURCES[rid]["name"])
-
-        await db.save_user_fields(cb.from_user.id, {
-            "rub": round(float(user["rub"]) + pay, 2),
-            stamina_field: new_stamina,
-            "spent_energy": new_spent,
-            "work_cd_until": now + final_cd,
-            "inventory": inv,
-        })
-        if not is_rookie:
-            await db.distribute_limited_biz_profit("job", pay, job_id=jid)
-
-        drops_str = ", ".join(dropped_items)
-        msg_text = (
-            f"✅ <b>Смена завершена!</b> {em} <b>{job['name']}</b>\n"
-            f"💵 Зарплата: <b>+{pay:,.2f} ₽</b>\n"
-            f"📦 Ресурсы: <b>{drops_str}</b>\n"
-            f"⏳ КД: <b>{format_duration(final_cd)}</b>"
-        )
-    else:
-        await db.save_user_fields(cb.from_user.id, {
-            stamina_field: new_stamina,
-            "spent_energy": new_spent,
-            "work_cd_until": now + final_cd,
-        })
-        msg_text = (
-            f"❌ <b>Неудачная смена!</b> {em} <b>{job['name']}</b>\n"
-            f"Зарплату получить не удалось, но КД активирован на <b>{format_duration(final_cd)}</b>."
-        )
-
+    dur = float(job["duration_sec"])
     await cb.message.answer(
-        msg_text,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="💼 К работам", callback_data="work:back"), InlineKeyboardButton(text="👤 Профиль", callback_data="nav:profile")],
-        ]),
+        f"{job['emoji']} Вы начали: «<b>{job['action_label']}</b>» ({job['name']}).\n"
+        f"Ожидание: <b>{int(dur)} сек.</b>",
         parse_mode="HTML",
     )
+    asyncio.create_task(_run_job_background(cb.bot, cb.from_user.id, jid, dur))
 
 
-@dp.callback_query(F.data == "work:back")
-async def cb_work_back(cb: CallbackQuery) -> None:
-    user = await db.get_user(cb.from_user.id)
-    text, kb = build_jobs_text_and_kb(user)
-    await send_fast(cb, text, kb)
-
-
-# ================= КРАФТ (5 РЕДКОСТЕЙ + СМАЙЛИКИ НА КНОПКАХ) =================
+# ================= КРАФТ =================
 
 def build_craft_menu_text_and_kb(user: dict) -> tuple[str, InlineKeyboardMarkup]:
     chances = calc_rarity_chances(bool(user["has_pass"]))
@@ -549,7 +569,7 @@ async def cb_craft_job_detail(cb: CallbackQuery) -> None:
     for r in RARITIES_ORDER:
         eff = RARITY_EFFECTS[r]
         item_name = JOB_CRAFT_NAMES[jid][r]
-        lines.append(f"• <b>{r}</b> (<b>{chances[r]}%</b>) — «{item_name}» (ЗП x{eff['work_mult']}, КД x{eff['cd_mult']})")
+        lines.append(f"• <b>{r}</b> (<b>{chances[r]}%</b>) — «{item_name}» (ЗП x{eff['work_mult']})")
 
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=f"🎲 Скрафтить ({jtitle})", callback_data=f"craft:roll:{jid}")],
@@ -593,7 +613,7 @@ async def cb_craft_roll(cb: CallbackQuery) -> None:
         f"🎉 <b>Скрафчено!</b> {em} <b>{jtitle}</b>\n"
         f"✨ Редкость: <b>{rarity}</b>\n"
         f"🛠 Предмет: <b>{item_name}</b> [<code>{item_id}</code>]\n"
-        f"📈 Бонус: ЗП <b>x{eff['work_mult']}</b>, КД <b>x{eff['cd_mult']}</b>"
+        f"📈 Бонус: ЗП <b>x{eff['work_mult']}</b>"
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🎲 Ещё крафт", callback_data=f"craft:roll:{jid}"), InlineKeyboardButton(text="⬅️ К списку", callback_data="nav:craft")],
@@ -789,11 +809,7 @@ async def cb_bj_hit(cb: CallbackQuery) -> None:
     sess["player"] = player_cards
     p_pts = hand_points(player_cards)
 
-    if p_pts > 21:
-        ACTIVE_BJ.pop(uid, None)
-        await _resolve_bj_stand(cb, uid, sess)
-        return
-    if p_pts == 21:
+    if p_pts >= 21:
         ACTIVE_BJ.pop(uid, None)
         await _resolve_bj_stand(cb, uid, sess)
         return
@@ -819,13 +835,13 @@ async def cb_bj_stand(cb: CallbackQuery) -> None:
     await _resolve_bj_stand(cb, uid, sess)
 
 
-# --- Кости онлайн (только живые игроки, макс 5 мест) ---
+# --- Кости онлайн ---
 
 @dp.callback_query(F.data == "cas:dice_menu")
 async def cb_dice_menu(cb: CallbackQuery) -> None:
     async with aiosqlite.connect(db.db_path) as conn:
         conn.row_factory = aiosqlite.Row
-        cur = await db.execute("SELECT * FROM dice_rooms WHERE status = 'open' ORDER BY room_id DESC LIMIT 10")
+        cur = await conn.execute("SELECT * FROM dice_rooms WHERE status = 'open' ORDER BY room_id DESC LIMIT 10")
         rooms = await cur.fetchall()
 
     lines = [
@@ -1157,7 +1173,7 @@ async def cb_hub_root(cb: CallbackQuery, state: FSMContext) -> None:
 async def cb_hub_market_list(cb: CallbackQuery) -> None:
     async with aiosqlite.connect(db.db_path) as conn:
         conn.row_factory = aiosqlite.Row
-        cur = await conn.execute("SELECT * FROM market_listings ORDER BY listing_id DESC LIMIT 10")
+        cur = await db.execute("SELECT * FROM market_listings ORDER BY listing_id DESC LIMIT 10")
         lots = await cur.fetchall()
     lines = ["🛍 <b>Рынок игроков</b>\n"]
     rows = []
@@ -1237,7 +1253,7 @@ async def cb_hub_rentals(cb: CallbackQuery) -> None:
     await db.process_expired_rentals()
     async with aiosqlite.connect(db.db_path) as conn:
         conn.row_factory = aiosqlite.Row
-        cur = await conn.execute("SELECT * FROM rentals WHERE status = 'open' ORDER BY rental_id DESC LIMIT 10")
+        cur = await db.execute("SELECT * FROM rentals WHERE status = 'open' ORDER BY rental_id DESC LIMIT 10")
         open_list = await cur.fetchall()
     lines = ["⏳ <b>Аренда крафт-предметов</b>\n"]
     rows = []
@@ -1372,7 +1388,7 @@ async def cb_biz_owned(cb: CallbackQuery) -> None:
     )
 
 
-# ================= АУКЦИОН (24ч ОЖИДАНИЕ -> 30м ОКНО -> 2м ПЕРЕБИВ) =================
+# ================= АУКЦИОН (МИН. СТАВКА + 24ч -> 30м -> 2м) =================
 
 async def _push_auction_notifications(bot: Bot, notes: List[Dict[str, object]]) -> None:
     for n in notes:
@@ -1382,54 +1398,56 @@ async def _push_auction_notifications(bot: Bot, notes: List[Dict[str, object]]) 
             pass
 
 
-async def build_auction_text_and_kb() -> tuple[str, InlineKeyboardMarkup]:
+async def build_auction_text_and_kb() -> tuple[str, InlineKeyboardMarkup, List[Dict[str, object]]]:
     notes = await db.tick_auctions()
     now = time.time()
 
     async with aiosqlite.connect(db.db_path) as conn:
         conn.row_factory = aiosqlite.Row
-        cur = await conn.execute(
-            "SELECT * FROM auctions WHERE status IN ('waiting_24h', 'bidding_30m', 'outbid_2m') ORDER BY auction_id DESC LIMIT 10"
+        cur = await db.execute(
+            "SELECT * FROM auctions WHERE status IN ('waiting_24h', 'bidding_30m', 'outbid_2m') ORDER BY auction_id DESC LIMIT 12"
         )
         lots = await cur.fetchall()
 
     lines = [
         "🏛 <b>Аукцион лимитированных бизнесов</b>",
-        f"• Старт торгов: ровно через <b>24 часа</b> после выставления",
-        f"• Окно ставок: <b>30 минут</b> (если ставок нет — бизнес сам возвращается владельцу и его можно выставить снова сразу)",
-        f"• При ставке включается таймер <b>2 минуты</b> на перебив",
+        "• Выставленный бизнес стартует через <b>24 часа</b> (окно ставок <b>30 минут</b>)",
+        "• Если никто не поставил минимальную ставку за 30 минут — бизнес возвращается владельцу и его можно выставить снова сразу",
+        "• При ставке включается таймер <b>2 минуты</b> на перебив",
         f"• Валюты: <b>₽</b> и <b>$</b> (курс <b>1 $ = {RUB_PER_USD:,.0f} ₽</b>)\n",
     ]
     if not lots:
         lines.append("Сейчас нет активных лотов.")
     for a in lots:
         curr_sym = "₽" if a["currency"] == "RUB" else "$"
+        min_p = float(a["min_price"] or a["start_price"] or 0.0)
+        cur_p = float(a["current_bid"])
         st = a["status"]
         if st == "waiting_24h":
             rem = format_duration(float(a["bidding_starts_at"]) - now)
             status_str = f"⏳ Старт через <b>{rem}</b>"
         elif st == "bidding_30m":
             rem = format_duration(float(a["bidding_ends_at"]) - now)
-            status_str = f"🟢 Идут торги (осталось <b>{rem}</b>)"
+            status_str = f"🟢 Идут торги (<b>{rem}</b>)"
         else:
             rem = format_duration(AUCTION_OUTBID_WINDOW_SEC - (now - float(a["last_bid_at"] or now)))
-            status_str = f"🔥 Таймер перебива: <b>{rem}</b>"
+            status_str = f"🔥 Перебив: <b>{rem}</b>"
 
         lines.append(
-            f"#{a['auction_id']} | <b>{a['biz_name']}</b> — ставка <b>{float(a['current_bid']):,.2f} {curr_sym}</b> | {status_str}"
+            f"#{a['auction_id']} | <b>{a['biz_name']}</b> · мин. <b>{min_p:,.0f} {curr_sym}</b> · текущая <b>{cur_p:,.0f} {curr_sym}</b> | {status_str}"
         )
 
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="💸 Сделать ставку", callback_data="auc:bid_prompt"), InlineKeyboardButton(text="📤 Выставить бизнес", callback_data="auc:create_prompt")],
         [InlineKeyboardButton(text="🔄 Обновить", callback_data="auc:open_menu")],
     ])
-    return "\n".join(lines), kb, notes  # type: ignore[return-value]
+    return "\n".join(lines), kb, notes
 
 
 @dp.message(F.text == "🏛 Аукцион")
 async def menu_auction(message: Message, state: FSMContext) -> None:
     await state.clear()
-    text, kb, notes = await build_auction_text_and_kb()  # type: ignore[misc]
+    text, kb, notes = await build_auction_text_and_kb()
     await send_fast(message, text, kb)
     await _push_auction_notifications(message.bot, notes)
 
@@ -1437,7 +1455,7 @@ async def menu_auction(message: Message, state: FSMContext) -> None:
 @dp.callback_query(F.data == "auc:open_menu")
 async def cb_auc_open_menu(cb: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
-    text, kb, notes = await build_auction_text_and_kb()  # type: ignore[misc]
+    text, kb, notes = await build_auction_text_and_kb()
     await send_fast(cb, text, kb)
     await _push_auction_notifications(cb.bot, notes)
 
@@ -1491,7 +1509,7 @@ async def msg_auc_bid(message: Message, state: FSMContext) -> None:
     ok, msg, seller_id = await db.place_auction_bid(message.from_user.id, aid, final_bid)
     await state.clear()
     await message.answer(msg, parse_mode="HTML")
-    if ok and seller_id:
+    if ok and seller_id and seller_id > 0:
         try:
             await message.bot.send_message(
                 seller_id,
@@ -1507,7 +1525,7 @@ async def cb_auc_create_prompt(cb: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(GameStates.auction_create_input)
     await send_fast(
         cb,
-        "Введите: <code>ID_лимит_бизнеса RUB|USD стартовая_цена</code>\nПример: <code>biz_casino RUB 800000</code>",
+        "Введите: <code>ID_лимит_бизнеса RUB|USD минимальная_ставка</code>\nПример: <code>biz_casino RUB 1500000</code>",
         InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ К аукциону", callback_data="auc:open_menu")]]),
     )
 
@@ -1516,19 +1534,19 @@ async def cb_auc_create_prompt(cb: CallbackQuery, state: FSMContext) -> None:
 async def msg_auc_create(message: Message, state: FSMContext) -> None:
     parts = message.text.strip().split()
     if len(parts) != 3:
-        await message.answer("Формат: <code>ID_лимит_бизнеса RUB|USD стартовая_цена</code>", parse_mode="HTML")
+        await message.answer("Формат: <code>ID_лимит_бизнеса RUB|USD минимальная_ставка</code>", parse_mode="HTML")
         return
     try:
-        price = float(parts[2].replace(",", "."))
+        min_p = float(parts[2].replace(",", "."))
     except Exception:
-        await message.answer("Цена должна быть числом.")
+        await message.answer("Минимальная ставка должна быть числом.")
         return
-    ok, msg = await db.create_limited_business_auction(message.from_user.id, parts[0], parts[1], price)
+    ok, msg = await db.create_limited_business_auction(message.from_user.id, parts[0], parts[1], min_p)
     await state.clear()
     await message.answer(msg, parse_mode="HTML")
 
 
-# ================= РЕЙТИНГИ (3 ОТДЕЛЬНЫХ РАЗДЕЛА, ТОП-10 + СВОЁ МЕСТО В КОНЦЕ) =================
+# ================= РЕЙТИНГИ =================
 
 def ratings_menu_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -1599,14 +1617,19 @@ async def cb_top_menu(cb: CallbackQuery) -> None:
 @dp.message(F.text == "📖 Гайды")
 async def menu_guides(message: Message, state: FSMContext) -> None:
     await state.clear()
+    bonus_lines = [f"• Ур. {l_num}: {b['desc']}" for l_num, b in sorted(LEVEL_BONUSES.items())]
     text = (
         "📖 <b>Гайды и механики</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        "💼 <b>Работы:</b> новички и основа имеют разную выносливость; при провале зарплаты КД срабатывает.\n"
-        "🔨 <b>Крафт:</b> выбор работы, редкость падает рандомно.\n"
-        "🎰 <b>Казино:</b> Блэкджек (10/30/50%, 2 карты, у дилера 1 открытая, 21 = победа, добор/пас) и Кости онлайн (до 5 живых игроков, досрочный старт).\n"
+        "💼 <b>Работы и уровни (1–20):</b>\n"
+        "• Ур. 1: ⛏️ Шахта | Ур. 2: 🏭 Завод | Ур. 5: 🌾 Ферма\n"
+        "• Ур. 8: 🏗️ Строитель | Ур. 10: 🚚 Дальнобойщик | Ур. 14: 💰 Инкассатор\n"
+        "• Ур. 17: 🔧 Автомеханик | Ур. 19: 🤝 Дилер | Ур. 20: 💻 Хакер\n"
+        "• После завершения работы КД нет; во время процесса вкладка «Работы» временно заблокирована.\n\n"
+        "🎁 <b>Бонусы уровней:</b>\n" + "\n".join(bonus_lines) + "\n\n"
+        "🎰 <b>Казино:</b> Блэкджек (10/30/50%, 2 карты, у дилера 1 открытая, 21 = победа) и Кости онлайн (до 5 живых игроков, досрочный старт).\n"
         "🏢 <b>Бизнесы:</b> Супермаркет, Кафе, Ресторан.\n"
-        "🏛 <b>Аукцион:</b> старт через 24ч, окно 30м, при ставке 2м на перебив; без ставок возвращается владельцу и можно выставить сразу."
+        "🏛 <b>Аукцион:</b> лимит-бизнесы, минимальная ставка, старт через 24ч, окно 30м, при ставке 2м на перебив."
     )
     await send_fast(message, text)
 
@@ -1652,7 +1675,7 @@ async def cb_adm_give_self_prompt(cb: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(GameStates.admin_give_self)
     await send_fast(
         cb,
-        "🎁 <b>Выдать себе</b>:\n<code>rub 50000</code> | <code>usd 500</code> | <code>stars 100</code> | <code>energy 100</code> | <code>item res_iron 20</code> | <code>car car_prem_01</code> | <code>house house_c5 1</code> | <code>biz biz_casino 1</code>",
+        "🎁 <b>Выдать себе</b>:\n<code>rub 50000</code> | <code>usd 500</code> | <code>stars 100</code> | <code>xp 500</code> | <code>energy 100</code> | <code>item res_iron 20</code> | <code>car car_prem_01</code> | <code>house house_c5 1</code> | <code>biz biz_casino 1</code>",
         InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ В админку", callback_data="adm:back")]]),
     )
 
@@ -1675,6 +1698,11 @@ async def apply_admin_grant(target_user_id: int, parts: List[str]) -> str:
         val = int(parts[1])
         await db.save_user_fields(target_user_id, {"stars": int(user["stars"]) + val})
         return f"✅ Выдано <b>{val} ⭐</b>."
+    if kind == "xp" and len(parts) == 2:
+        val = int(parts[1])
+        new_xp = max(0, int(user["xp"]) + val)
+        await db.save_user_fields(target_user_id, {"xp": new_xp})
+        return f"✅ Выдано <b>{val} XP</b>."
     if kind == "energy" and len(parts) == 2:
         val = int(parts[1])
         await db.save_user_fields(target_user_id, {
