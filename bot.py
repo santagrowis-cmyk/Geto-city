@@ -129,12 +129,33 @@ def is_admin(user_id: Optional[int]) -> bool:
 
 def main_reply_kb(user_id: Optional[int] = None) -> ReplyKeyboardMarkup:
     rows: List[List[KeyboardButton]] = [
-        [KeyboardButton(text="👤 Профиль"), KeyboardButton(text="💼 Работы")],
-        [KeyboardButton(text="🔨 Крафт"), KeyboardButton(text="🛒 Магазин")],
-        [KeyboardButton(text="📦 Кейсы"), KeyboardButton(text="🛍 Маркет")],
-        [KeyboardButton(text="🎰 Казино")],
-        [KeyboardButton(text="🏛 Аукцион"), KeyboardButton(text="🏢 Бизнесы")],
-        [KeyboardButton(text="🏆 Рейтинги"), KeyboardButton(text="📖 Гайды")],
+        [
+            KeyboardButton(text="👤 Профиль"),
+            KeyboardButton(text="💼 Работы"),
+            KeyboardButton(text="🔨 Крафт"),
+        ],
+        [
+            KeyboardButton(text="🛒 Магазин"),
+            KeyboardButton(text="🎰 Казино"),
+        ],
+        [
+            KeyboardButton(text="🛍 Маркет"),
+            KeyboardButton(text="🏢 Бизнесы"),
+            KeyboardButton(text="🏛 Аукцион"),
+        ],
+        [
+            KeyboardButton(text="🏆 Рейтинги"),
+            KeyboardButton(text="ℹ️ Информация"),
+        ],
+    if is_admin(user_id):
+        rows.append([KeyboardButton(text="🛠 Админка")])
+
+    return ReplyKeyboardMarkup(
+        keyboard=rows,
+        resize_keyboard=True,
+        input_field_placeholder="Выберите раздел...",
+    )
+
     ]
     if is_admin(user_id):
         rows.append([KeyboardButton(text="🛠 Админка")])
