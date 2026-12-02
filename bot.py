@@ -1190,7 +1190,7 @@ async def msg_rent_create(message: Message, state: FSMContext) -> None:
     await message.answer(msg)
 
 
-# ================= БИЗНЕСЫ (ПРОЦЕНТ В КАЗНУ ОТ ИГРОКОВ) =================
+# ================= БИЗНЕСЫ (ЛИМИТ + ПРОЦЕНТ В КАЗНУ ОТ ИГРОКОВ) =================
 
 @dp.message(F.text == "🏢 Бизнесы")
 async def menu_biz(message: Message, state: FSMContext) -> None:
@@ -1198,7 +1198,7 @@ async def menu_biz(message: Message, state: FSMContext) -> None:
     await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
     lines = [
         "🏢 <b>Бизнесы</b>",
-        "<i>Лимитированные бизнесы не дают бонусов к работам и ничего не отнимают у игроков — прибыль падает в казну как % от действий/заработка других игроков.</i>\n",
+        "<i>Лимитированные бизнесы (макс. 1 шт. в руки) получают % в казну от действий/заработка других игроков и ничего у них не отнимают.</i>\n",
     ]
     rows = []
     for bid, b in BUSINESSES.items():
@@ -1208,7 +1208,7 @@ async def menu_biz(message: Message, state: FSMContext) -> None:
             stype = b.get("source_type")
             if stype == "job":
                 jname = JOBS.get(b["linked_job"], {}).get("name", "")
-                src_desc = f"% от заработка на работе «{jname}» ({b['cut_pct']}%)"
+                src_desc = f"% от работы «{jname}» ({b['cut_pct']}%)"
             elif stype == "casino":
                 src_desc = f"% от ставок в казино ({b['cut_pct']}%)"
             elif stype == "market":
@@ -1218,7 +1218,7 @@ async def menu_biz(message: Message, state: FSMContext) -> None:
             else:
                 src_desc = "Лимитированный"
 
-            lim_str = f"Лимит: <b>{taken}/{b['limit']}</b> | {src_desc} | Казна: <b>{treasury:,.0f} ₽</b>"
+            lim_str = f"Лимит: <b>{taken}/{b['limit']}</b> (1 на игрока) | {src_desc} | Казна: <b>{treasury:,.0f} ₽</b>"
         else:
             lim_str = "Нелимитированный"
 
@@ -1232,31 +1232,15 @@ async def menu_biz(message: Message, state: FSMContext) -> None:
 @dp.callback_query(F.data.startswith("biz:buy:"))
 async def cb_biz_buy(cb: CallbackQuery) -> None:
     bid = cb.data.split(":", 2)[2]
-    b = BUSINESSES.get(bid)
-    if not b:
-        return
-    user = await db.get_user(cb.from_user.id)
-    if float(user["rub"]) < float(b["price_rub"]):
-        await send_inline_screen(cb, "❌ Недостаточно рублей.", InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="👤 Профиль", callback_data="nav:profile")]]))
-        return
-
-    if b.get("limited"):
-        taken = await db.count_limited_business_owners(bid)
-        if taken >= int(b["limit"]):
-            await send_inline_screen(cb, f"❌ Лимит бизнеса «{b['name']}» ({b['limit']}) исчерпан!", InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="👤 Профиль", callback_data="nav:profile")]]))
-            return
-
-    biz_map = dict(user["businesses"])
-    biz_map[bid] = int(biz_map.get(bid, 0)) + 1
-    await db.save_user_fields(cb.from_user.id, {
-        "rub": round(float(user["rub"]) - float(b["price_rub"]), 2),
-        "businesses": biz_map,
-    })
-    await send_inline_screen(
-        cb,
-        f"🏢 Вы купили бизнес «<b>{b['name']}</b>»!",
-        InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🏢 Мои бизнесы", callback_data="nav:biz_owned")]]),
-    )
+    await db.ensure_user(cb.from_user.id, cb.from_user.username or "", cb.from_user.full_name or "Игрок")
+    ok, msg = await db.buy_business_safe(cb.from_user.id, bid)
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🏢 Мои бизнесы", callback_data="nav:biz_owned")],
+        [InlineKeyboardButton(text="👤 Профиль", callback_data="nav:profile")],
+    ]) if ok else InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="👤 Профиль", callback_data="nav:profile")],
+    ])
+    await send_inline_screen(cb, msg, kb)
 
 
 @dp.callback_query(F.data == "biz:claim_menu")
@@ -1521,7 +1505,7 @@ async def menu_guides(message: Message, state: FSMContext) -> None:
         "🎰 <b>Казино:</b>\n"
         "• Кости и Блэкджек за рубли\n\n"
         "🏢 <b>Лимитированные бизнесы:</b>\n"
-        "• 6 бизнесов под работы + <b>Казино</b>, <b>Маркет</b> и <b>Банк</b> — получают % от действий/заработка игроков в казну\n\n"
+        "• 6 бизнесов под работы + <b>Казино</b>, <b>Маркет</b> и <b>Банк</b> (макс. 1 шт. в руки) — получают % от действий/заработка игроков в казну\n\n"
         "🏛 <b>Аукцион:</b>\n"
         f"• Ставки в <b>рублях (₽)</b> и <b>долларах ($)</b>, курс: <b>1 $ = {RUB_PER_USD:,.0f} ₽</b>"
     )
@@ -1640,12 +1624,16 @@ async def apply_admin_grant(target_user_id: int, parts: List[str]) -> str:
         return f"✅ Выдан дом <code>{hid}</code> x{qty} игроку <code>{target_user_id}</code>."
     if kind == "biz" and len(parts) == 3:
         bid, qty = parts[1], int(parts[2])
-        if bid not in BUSINESSES:
+        bcfg = BUSINESSES.get(bid)
+        if not bcfg:
             return "❌ Неизвестный ID бизнеса."
         biz = dict(user["businesses"])
-        biz[bid] = int(biz.get(bid, 0)) + qty
+        if bcfg.get("limited"):
+            biz[bid] = min(int(bcfg.get("max_per_user") or 1), int(biz.get(bid, 0)) + qty)
+        else:
+            biz[bid] = int(biz.get(bid, 0)) + qty
         await db.save_user_fields(target_user_id, {"businesses": biz})
-        return f"✅ Выдан бизнес <code>{bid}</code> x{qty} игроку <code>{target_user_id}</code>."
+        return f"✅ Выдан бизнес <code>{bid}</code> игроку <code>{target_user_id}</code>."
 
     return "❌ Неверный формат команды выдачи."
 
