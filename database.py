@@ -10,6 +10,10 @@ RUB_PER_USD = 2000.0
 STARS_PER_USD = 2.0
 USD_PER_STAR = 1.5
 
+AUCTION_WAIT_SEC = 24 * 3600
+AUCTION_BID_WINDOW_SEC = 30 * 60
+AUCTION_OUTBID_WINDOW_SEC = 2 * 60
+
 RARITIES_ORDER: List[str] = [
     "Обычный",
     "Редкий",
@@ -63,6 +67,18 @@ CRAFTABLE_JOBS: Dict[str, str] = {
     "job_mechanic": "Автомеханик",
     "job_dealer": "Дилер",
     "job_hacker": "Хакер",
+}
+
+JOB_EMOJI: Dict[str, str] = {
+    "job_mine": "⛏️",
+    "job_factory": "🏭",
+    "job_farm": "🌾",
+    "job_builder": "🏗️",
+    "job_trucker": "🚚",
+    "job_collector": "💰",
+    "job_mechanic": "🔧",
+    "job_dealer": "🤝",
+    "job_hacker": "💻",
 }
 
 JOB_CRAFT_NAMES: Dict[str, Dict[str, str]] = {
@@ -180,6 +196,7 @@ JOBS: Dict[str, Dict[str, Any]] = {
     "job_mine": {
         "id": "job_mine",
         "name": "Шахта",
+        "emoji": "⛏️",
         "tier": "rookie",
         "pay_rub": 2200,
         "success_chance": 85,
@@ -190,6 +207,7 @@ JOBS: Dict[str, Dict[str, Any]] = {
     "job_factory": {
         "id": "job_factory",
         "name": "Завод",
+        "emoji": "🏭",
         "tier": "rookie",
         "pay_rub": 2600,
         "success_chance": 85,
@@ -200,6 +218,7 @@ JOBS: Dict[str, Dict[str, Any]] = {
     "job_farm": {
         "id": "job_farm",
         "name": "Ферма",
+        "emoji": "🌾",
         "tier": "rookie",
         "pay_rub": 2000,
         "success_chance": 88,
@@ -210,6 +229,7 @@ JOBS: Dict[str, Dict[str, Any]] = {
     "job_builder": {
         "id": "job_builder",
         "name": "Строитель",
+        "emoji": "🏗️",
         "tier": "main",
         "pay_rub": 5500,
         "success_chance": 78,
@@ -220,6 +240,7 @@ JOBS: Dict[str, Dict[str, Any]] = {
     "job_trucker": {
         "id": "job_trucker",
         "name": "Дальнобойщик",
+        "emoji": "🚚",
         "tier": "main",
         "pay_rub": 8500,
         "success_chance": 75,
@@ -230,6 +251,7 @@ JOBS: Dict[str, Dict[str, Any]] = {
     "job_collector": {
         "id": "job_collector",
         "name": "Инкассатор",
+        "emoji": "💰",
         "tier": "main",
         "pay_rub": 12000,
         "success_chance": 70,
@@ -240,6 +262,7 @@ JOBS: Dict[str, Dict[str, Any]] = {
     "job_mechanic": {
         "id": "job_mechanic",
         "name": "Автомеханик",
+        "emoji": "🔧",
         "tier": "main",
         "pay_rub": 9500,
         "success_chance": 76,
@@ -250,6 +273,7 @@ JOBS: Dict[str, Dict[str, Any]] = {
     "job_dealer": {
         "id": "job_dealer",
         "name": "Дилер",
+        "emoji": "🤝",
         "tier": "main",
         "pay_rub": 16500,
         "success_chance": 65,
@@ -260,6 +284,7 @@ JOBS: Dict[str, Dict[str, Any]] = {
     "job_hacker": {
         "id": "job_hacker",
         "name": "Хакер",
+        "emoji": "💻",
         "tier": "main",
         "pay_rub": 22000,
         "success_chance": 60,
@@ -269,12 +294,55 @@ JOBS: Dict[str, Dict[str, Any]] = {
     },
 }
 
-# Лимитированные бизнесы: строгий лимит на сервер + максимум 1 шт. на игрока.
-# Прибыль идёт в казну (% от действий/заработка других игроков), у игрока ничего не списывается.
+# На вкладке «Бизнесы» продаются только 3 бизнеса: Супермаркет, Кафе, Ресторан.
+STOREFRONT_BIZ_IDS: List[str] = [
+    "biz_supermarket",
+    "biz_cafe",
+    "biz_restaurant",
+]
+
 BUSINESSES: Dict[str, Dict[str, Any]] = {
+    "biz_supermarket": {
+        "id": "biz_supermarket",
+        "name": "Супермаркет",
+        "emoji": "🛒",
+        "price_rub": 150000,
+        "limited": False,
+        "limit": None,
+        "max_per_user": None,
+        "source_type": None,
+        "linked_job": None,
+        "cut_pct": 0.0,
+    },
+    "biz_cafe": {
+        "id": "biz_cafe",
+        "name": "Кафе",
+        "emoji": "☕",
+        "price_rub": 220000,
+        "limited": False,
+        "limit": None,
+        "max_per_user": None,
+        "source_type": None,
+        "linked_job": None,
+        "cut_pct": 0.0,
+    },
+    "biz_restaurant": {
+        "id": "biz_restaurant",
+        "name": "Ресторан",
+        "emoji": "🍽️",
+        "price_rub": 380000,
+        "limited": False,
+        "limit": None,
+        "max_per_user": None,
+        "source_type": None,
+        "linked_job": None,
+        "cut_pct": 0.0,
+    },
+    # Лимитированные бизнесы — идут через аукцион, получают % в казну от игроков
     "biz_work_builder": {
         "id": "biz_work_builder",
         "name": "Строительная корпорация",
+        "emoji": "🏗️",
         "price_rub": 220000,
         "limited": True,
         "limit": 5,
@@ -286,6 +354,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
     "biz_work_trucker": {
         "id": "biz_work_trucker",
         "name": "Транспортно-логистический холдинг",
+        "emoji": "🚚",
         "price_rub": 280000,
         "limited": True,
         "limit": 5,
@@ -297,6 +366,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
     "biz_work_collector": {
         "id": "biz_work_collector",
         "name": "Служба бронеперевозок",
+        "emoji": "💰",
         "price_rub": 360000,
         "limited": True,
         "limit": 4,
@@ -308,6 +378,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
     "biz_work_mechanic": {
         "id": "biz_work_mechanic",
         "name": "Сеть техцентров и СТО",
+        "emoji": "🔧",
         "price_rub": 300000,
         "limited": True,
         "limit": 5,
@@ -319,6 +390,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
     "biz_work_dealer": {
         "id": "biz_work_dealer",
         "name": "Торговый синдикат",
+        "emoji": "🤝",
         "price_rub": 450000,
         "limited": True,
         "limit": 3,
@@ -330,6 +402,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
     "biz_work_hacker": {
         "id": "biz_work_hacker",
         "name": "Кибер-синдикат",
+        "emoji": "💻",
         "price_rub": 600000,
         "limited": True,
         "limit": 3,
@@ -341,6 +414,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
     "biz_casino": {
         "id": "biz_casino",
         "name": "Казино",
+        "emoji": "🎰",
         "price_rub": 750000,
         "limited": True,
         "limit": 3,
@@ -352,6 +426,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
     "biz_market": {
         "id": "biz_market",
         "name": "Маркет",
+        "emoji": "🛍️",
         "price_rub": 400000,
         "limited": True,
         "limit": 4,
@@ -363,6 +438,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
     "biz_bank": {
         "id": "biz_bank",
         "name": "Банк",
+        "emoji": "🏦",
         "price_rub": 850000,
         "limited": True,
         "limit": 3,
@@ -370,28 +446,6 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "source_type": "bank",
         "linked_job": None,
         "cut_pct": 4.0,
-    },
-    "biz_kiosk": {
-        "id": "biz_kiosk",
-        "name": "Ларёк у метро",
-        "price_rub": 40000,
-        "limited": False,
-        "limit": None,
-        "max_per_user": None,
-        "source_type": None,
-        "linked_job": None,
-        "cut_pct": 0.0,
-    },
-    "biz_factory": {
-        "id": "biz_factory",
-        "name": "Частный завод",
-        "price_rub": 500000,
-        "limited": False,
-        "limit": None,
-        "max_per_user": None,
-        "source_type": None,
-        "linked_job": None,
-        "cut_pct": 0.0,
     },
 }
 
@@ -605,16 +659,45 @@ class Database:
                     start_price REAL NOT NULL,
                     current_bid REAL NOT NULL,
                     highest_bidder_id INTEGER,
-                    ends_at REAL NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'active'
+                    created_at REAL NOT NULL DEFAULT 0.0,
+                    bidding_starts_at REAL NOT NULL DEFAULT 0.0,
+                    bidding_ends_at REAL NOT NULL DEFAULT 0.0,
+                    last_bid_at REAL,
+                    status TEXT NOT NULL DEFAULT 'waiting_24h',
+                    notified INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE TABLE IF NOT EXISTS dice_rooms (
+                    room_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    creator_id INTEGER NOT NULL,
+                    bet_rub REAL NOT NULL,
+                    max_seats INTEGER NOT NULL,
+                    players_json TEXT NOT NULL DEFAULT '[]',
+                    status TEXT NOT NULL DEFAULT 'open',
+                    created_at REAL NOT NULL
                 );
             """)
+
+            # Безопасная миграция колонок auctions для старых БД
+            cur_cols = await db.execute("PRAGMA table_info(auctions)")
+            cols = {r[1] for r in await cur_cols.fetchall()}
+            migrations = [
+                ("created_at", "REAL NOT NULL DEFAULT 0.0"),
+                ("bidding_starts_at", "REAL NOT NULL DEFAULT 0.0"),
+                ("bidding_ends_at", "REAL NOT NULL DEFAULT 0.0"),
+                ("last_bid_at", "REAL"),
+                ("notified", "INTEGER NOT NULL DEFAULT 0"),
+            ]
+            for col_name, col_def in migrations:
+                if col_name not in cols:
+                    await db.execute(f"ALTER TABLE auctions ADD COLUMN {col_name} {col_def}")
+
             for bid in BUSINESSES.keys():
                 await db.execute(
                     "INSERT OR IGNORE INTO biz_treasury (biz_id, treasury_rub) VALUES (?, 0.0)",
                     (bid,),
                 )
-            # Нормализация лимитированных бизнесов: не более max_per_user (1) на игрока
+
             db.row_factory = aiosqlite.Row
             cur = await db.execute("SELECT user_id, businesses_json FROM users")
             for row in await cur.fetchall():
@@ -631,8 +714,9 @@ class Database:
                     )
             await db.commit()
 
-    async def buy_business_safe(self, user_id: int, biz_id: str) -> Tuple[bool, str]:
-        """Атомарная покупка бизнеса с проверкой лимита на игрока и лимита на сервер."""
+    async def buy_storefront_business(self, user_id: int, biz_id: str) -> Tuple[bool, str]:
+        if biz_id not in STOREFRONT_BIZ_IDS:
+            return False, "Этот бизнес нельзя купить напрямую на витрине."
         b = BUSINESSES.get(biz_id)
         if not b:
             return False, "Бизнес не найден."
@@ -651,31 +735,14 @@ class Database:
                     return False, "❌ Недостаточно рублей для покупки бизнеса."
 
                 biz_map = json.loads(row["businesses_json"] or "{}")
-                cur_owned = int(biz_map.get(biz_id, 0))
-
-                if b.get("limited"):
-                    max_per_user = int(b.get("max_per_user") or 1)
-                    if cur_owned >= max_per_user:
-                        return False, f"❌ Лимит: нельзя иметь больше <b>{max_per_user}</b> шт. бизнеса «{b['name']}» в одни руки!"
-
-                    total_taken = 0
-                    cur_all = await db.execute("SELECT businesses_json FROM users")
-                    for r_all in await cur_all.fetchall():
-                        m_all = json.loads(r_all["businesses_json"] or "{}")
-                        total_taken += int(m_all.get(biz_id, 0))
-
-                    server_limit = int(b.get("limit") or 1)
-                    if total_taken >= server_limit:
-                        return False, f"❌ Все лимитированные места бизнеса «{b['name']}» ({server_limit}) уже заняты!"
-
-                biz_map[biz_id] = cur_owned + 1
+                biz_map[biz_id] = int(biz_map.get(biz_id, 0)) + 1
                 await db.execute(
                     "UPDATE users SET rub = ?, businesses_json = ? WHERE user_id = ?",
                     (round(rub_bal - price, 2), json.dumps(biz_map, ensure_ascii=False), user_id),
                 )
                 await db.commit()
 
-        return True, f"🏢 Вы купили бизнес «<b>{b['name']}</b>»!"
+        return True, f"{b['emoji']} Вы купили бизнес «<b>{b['name']}</b>»!"
 
     async def distribute_limited_biz_profit(
         self,
@@ -712,8 +779,7 @@ class Database:
                         owners_count[bid] += int(bmap.get(bid, 0))
 
                 for bid in matching_biz_ids:
-                    cnt = owners_count[bid]
-                    if cnt <= 0:
+                    if owners_count[bid] <= 0:
                         continue
                     cut_pct = float(BUSINESSES[bid].get("cut_pct", 0.0))
                     total_cut = round(amount_rub * (cut_pct / 100.0), 2)
@@ -917,6 +983,12 @@ class Database:
             for r in rows:
                 biz_map = json.loads(r["businesses_json"] or "{}")
                 count += int(biz_map.get(biz_id, 0))
+            cur_auc = await db.execute(
+                "SELECT COUNT(*) AS cnt FROM auctions WHERE biz_id = ? AND status IN ('waiting_24h', 'bidding_30m', 'outbid_2m')",
+                (biz_id,),
+            )
+            r_auc = await cur_auc.fetchone()
+            count += int(r_auc["cnt"]) if r_auc else 0
         return count
 
     async def get_all_users(self) -> List[Dict[str, Any]]:
@@ -1101,8 +1173,10 @@ class Database:
                 cd_mult *= c
         return work_mult, cd_mult
 
+    # ================= АУКЦИОН (24ч ожидание -> 30м окно ставок -> 2м антиснайпер / возврат без ставок) =================
+
     async def create_limited_business_auction(
-        self, seller_id: int, biz_id: str, currency: str, start_price: float, duration_hours: int = 24
+        self, seller_id: int, biz_id: str, currency: str, start_price: float
     ) -> Tuple[bool, str]:
         biz = BUSINESSES.get(biz_id)
         if not biz or not biz.get("limited"):
@@ -1116,46 +1190,183 @@ class Database:
         user = await self.get_user(seller_id)
         if not user:
             return False, "Игрок не найден."
-        biz_map = user["businesses"]
+        biz_map = dict(user["businesses"])
         if int(biz_map.get(biz_id, 0)) < 1:
-            return False, "У вас нет этого бизнеса."
+            return False, "У вас нет этого лимитированного бизнеса."
 
-        biz_map[biz_id] -= 1
+        biz_map[biz_id] = int(biz_map.get(biz_id, 0)) - 1
         if biz_map[biz_id] <= 0:
             biz_map.pop(biz_id, None)
         await self.save_user_fields(seller_id, {"businesses": biz_map})
 
-        ends_at = time.time() + duration_hours * 3600
+        now = time.time()
+        bid_start = now + AUCTION_WAIT_SEC
+        bid_end = bid_start + AUCTION_BID_WINDOW_SEC
+
         async with self._lock:
             async with aiosqlite.connect(self.db_path) as db:
                 await db.execute(
                     """
-                    INSERT INTO auctions (seller_id, biz_id, biz_name, currency, start_price, current_bid, ends_at, status)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 'active')
+                    INSERT INTO auctions (
+                        seller_id, biz_id, biz_name, currency, start_price, current_bid,
+                        highest_bidder_id, created_at, bidding_starts_at, bidding_ends_at,
+                        last_bid_at, status, notified
+                    ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, 'waiting_24h', 0)
                     """,
-                    (seller_id, biz_id, biz["name"], currency, start_price, start_price, ends_at),
+                    (
+                        seller_id, biz_id, biz["name"], currency, start_price, start_price,
+                        now, bid_start, bid_end,
+                    ),
                 )
                 await db.commit()
-        return True, f"Бизнес «{biz['name']}» выставлен на аукцион ({currency})!"
+        return (
+            True,
+            f"🏛 Бизнес «<b>{biz['name']}</b>» поставлен на аукцион!\n"
+            f"Приём ставок откроется ровно через <b>24 часа</b> и продлится <b>30 минут</b>.",
+        )
 
-    async def place_auction_bid(self, bidder_id: int, auction_id: int, bid_amount: float) -> Tuple[bool, str]:
+    async def tick_auctions(self) -> List[Dict[str, Any]]:
+        """Обновляет статусы аукционов и возвращает уведомления для отправки игрокам."""
         now = time.time()
+        notifications: List[Dict[str, Any]] = []
+
         async with self._lock:
             async with aiosqlite.connect(self.db_path) as db:
                 db.row_factory = aiosqlite.Row
-                cur = await db.execute("SELECT * FROM auctions WHERE auction_id = ? AND status = 'active'", (auction_id,))
+
+                # 1. Переводим готовые лоты из waiting_24h в bidding_30m
+                cur_wait = await db.execute(
+                    "SELECT * FROM auctions WHERE status = 'waiting_24h' AND bidding_starts_at <= ?",
+                    (now,),
+                )
+                for lot in await cur_wait.fetchall():
+                    new_end = max(now + AUCTION_BID_WINDOW_SEC, float(lot["bidding_ends_at"] or 0.0))
+                    await db.execute(
+                        "UPDATE auctions SET status = 'bidding_30m', bidding_ends_at = ? WHERE auction_id = ?",
+                        (new_end, lot["auction_id"]),
+                    )
+                    notifications.append({
+                        "user_id": int(lot["seller_id"]),
+                        "text": (
+                            f"🔔 <b>Аукцион начался!</b>\n"
+                            f"Прошло 24 часа — открыт приём ставок на «<b>{lot['biz_name']}</b>» (лот #{lot['auction_id']}) на <b>30 минут</b>."
+                        ),
+                    })
+
+                # 2. Проверяем окна ставок (bidding_30m / outbid_2m)
+                cur_act = await db.execute(
+                    "SELECT * FROM auctions WHERE status IN ('bidding_30m', 'outbid_2m')"
+                )
+                for lot in await cur_act.fetchall():
+                    aid = int(lot["auction_id"])
+                    seller_id = int(lot["seller_id"])
+                    biz_id = lot["biz_id"]
+                    biz_name = lot["biz_name"]
+                    curr = lot["currency"]
+                    curr_sym = "₽" if curr == "RUB" else "$"
+                    bal_field = "rub" if curr == "RUB" else "usd"
+                    winner_id = lot["highest_bidder_id"]
+                    bid_val = float(lot["current_bid"])
+                    last_bid_at = lot["last_bid_at"]
+                    bid_end = float(lot["bidding_ends_at"] or 0.0)
+
+                    if winner_id is not None and last_bid_at is not None:
+                        # Кто-то поставил ставку: ждём 2 минуты без перебива
+                        if now - float(last_bid_at) >= AUCTION_OUTBID_WINDOW_SEC:
+                            cur_w = await db.execute("SELECT businesses_json FROM users WHERE user_id = ?", (winner_id,))
+                            w_row = await cur_w.fetchone()
+                            if w_row:
+                                w_biz = json.loads(w_row["businesses_json"] or "{}")
+                                w_biz[biz_id] = min(int(BUSINESSES[biz_id].get("max_per_user") or 1), int(w_biz.get(biz_id, 0)) + 1)
+                                await db.execute(
+                                    "UPDATE users SET businesses_json = ? WHERE user_id = ?",
+                                    (json.dumps(w_biz, ensure_ascii=False), winner_id),
+                                )
+                            await db.execute(
+                                f"UPDATE users SET {bal_field} = {bal_field} + ? WHERE user_id = ?",
+                                (bid_val, seller_id),
+                            )
+                            await db.execute("UPDATE auctions SET status = 'sold', notified = 1 WHERE auction_id = ?", (aid,))
+
+                            notifications.append({
+                                "user_id": int(winner_id),
+                                "text": (
+                                    f"🏆 <b>Вы выиграли аукцион!</b>\n"
+                                    f"Бизнес «<b>{biz_name}</b>» (лот #{aid}) перешёл к вам за <b>{bid_val:,.2f} {curr_sym}</b> (никто не перебил за 2 минуты)."
+                                ),
+                            })
+                            notifications.append({
+                                "user_id": seller_id,
+                                "text": (
+                                    f"💵 <b>Ваш бизнес продан на аукционе!</b>\n"
+                                    f"Лот #{aid} («<b>{biz_name}</b>») выкуплен за <b>{bid_val:,.2f} {curr_sym}</b> — деньги зачислены на баланс."
+                                ),
+                            })
+                    else:
+                        # Ставок не было: если прошло 30 минут окна — возвращаем бизнес владельцу
+                        if now >= bid_end:
+                            cur_s = await db.execute("SELECT businesses_json FROM users WHERE user_id = ?", (seller_id,))
+                            s_row = await cur_s.fetchone()
+                            if s_row:
+                                s_biz = json.loads(s_row["businesses_json"] or "{}")
+                                s_biz[biz_id] = min(int(BUSINESSES[biz_id].get("max_per_user") or 1), int(s_biz.get(biz_id, 0)) + 1)
+                                await db.execute(
+                                    "UPDATE users SET businesses_json = ? WHERE user_id = ?",
+                                    (json.dumps(s_biz, ensure_ascii=False), seller_id),
+                                )
+                            await db.execute(
+                                "UPDATE auctions SET status = 'returned_no_bids', notified = 1 WHERE auction_id = ?",
+                                (aid,),
+                            )
+                            notifications.append({
+                                "user_id": seller_id,
+                                "text": (
+                                    f"↩️ <b>Никто не поставил ставку за 30 минут.</b>\n"
+                                    f"Бизнес «<b>{biz_name}</b>» (лот #{aid}) возвращён в ваши бизнесы. Вы можете выставить его снова сразу же!"
+                                ),
+                            })
+
+                await db.commit()
+
+        return notifications
+
+    async def place_auction_bid(self, bidder_id: int, auction_id: int, bid_amount: float) -> Tuple[bool, str, Optional[int]]:
+        await self.tick_auctions()
+        now = time.time()
+
+        async with self._lock:
+            async with aiosqlite.connect(self.db_path) as db:
+                db.row_factory = aiosqlite.Row
+                cur = await db.execute("SELECT * FROM auctions WHERE auction_id = ?", (auction_id,))
                 auc = await cur.fetchone()
                 if not auc:
-                    return False, "Аукцион не найден или завершён."
-                if now >= float(auc["ends_at"]):
-                    return False, "Время аукциона истекло."
-                if auc["seller_id"] == bidder_id:
-                    return False, "Нельзя ставить на свой лот."
+                    return False, "Аукцион не найден.", None
+
+                status = auc["status"]
+                if status == "waiting_24h":
+                    rem = max(0.0, float(auc["bidding_starts_at"]) - now)
+                    return False, f"⏳ Ставки ещё не открыты! До старта торгов осталось <b>{int(rem//3600)}ч {int((rem%3600)//60)}м</b>.", None
+                if status not in ("bidding_30m", "outbid_2m"):
+                    return False, "Этот аукцион уже завершён.", None
+
+                if status == "bidding_30m" and now > float(auc["bidding_ends_at"]):
+                    return False, "Время приёма ставок (30 минут) уже вышло.", None
+
+                if auc["highest_bidder_id"] is None and float(auc["last_bid_at"] or 0.0) > 0:
+                    pass
+                if status == "outbid_2m" and auc["last_bid_at"] is not None:
+                    if now - float(auc["last_bid_at"]) > AUCTION_OUTBID_WINDOW_SEC:
+                        return False, "Время на перебив ставки (2 минуты) уже вышло.", None
+
+                if int(auc["seller_id"]) == bidder_id:
+                    return False, "Нельзя ставить на свой лот.", None
                 if bid_amount <= 0:
-                    return False, "Ставка должна быть больше 0."
+                    return False, "Ставка должна быть больше 0.", None
 
                 cur_u = await db.execute("SELECT * FROM users WHERE user_id = ?", (bidder_id,))
                 u_row = await cur_u.fetchone()
+                if not u_row:
+                    return False, "Игрок не найден.", None
                 bidder = self._row_to_user(u_row)
 
                 curr = auc["currency"]
@@ -1169,29 +1380,32 @@ class Database:
                     pay_currency = curr
                 else:
                     if curr == "RUB":
-                        alt_usd_needed = bid_amount / RUB_PER_USD
+                        alt_usd_needed = round(bid_amount / RUB_PER_USD, 2)
                         if user_usd >= alt_usd_needed:
                             effective_bid = bid_amount
                             pay_currency = "USD_CONVERTED"
                         else:
-                            return False, f"Недостаточно средств (нужно {bid_amount:,.2f} ₽ или {alt_usd_needed:,.2f} $)."
+                            return False, f"Недостаточно средств (нужно {bid_amount:,.2f} ₽ или {alt_usd_needed:,.2f} $).", None
                     else:
-                        alt_rub_needed = bid_amount * RUB_PER_USD
+                        alt_rub_needed = round(bid_amount * RUB_PER_USD, 2)
                         if user_rub >= alt_rub_needed:
                             effective_bid = bid_amount
                             pay_currency = "RUB_CONVERTED"
                         else:
-                            return False, f"Недостаточно средств (нужно {bid_amount:,.2f} $ или {alt_rub_needed:,.2f} ₽)."
+                            return False, f"Недостаточно средств (нужно {bid_amount:,.2f} $ или {alt_rub_needed:,.2f} ₽).", None
 
-                if effective_bid <= float(auc["current_bid"]):
-                    return False, f"Ставка должна быть выше текущей ({float(auc['current_bid']):,.2f} {curr_label})."
+                cur_highest = float(auc["current_bid"])
+                has_prev_bid = auc["highest_bidder_id"] is not None
+                if has_prev_bid and effective_bid <= cur_highest:
+                    return False, f"Ставка должна быть выше текущей ({cur_highest:,.2f} {curr_label}).", None
+                if not has_prev_bid and effective_bid < float(auc["start_price"]):
+                    return False, f"Ставка не может быть ниже стартовой ({float(auc['start_price']):,.2f} {curr_label}).", None
 
                 prev_bidder_id = auc["highest_bidder_id"]
-                prev_bid = float(auc["current_bid"])
-                if prev_bidder_id and prev_bidder_id != bidder_id:
+                if prev_bidder_id and int(prev_bidder_id) != bidder_id:
                     await db.execute(
                         f"UPDATE users SET {bal_field} = {bal_field} + ? WHERE user_id = ?",
-                        (prev_bid, prev_bidder_id),
+                        (cur_highest, int(prev_bidder_id)),
                     )
 
                 if pay_currency == curr:
@@ -1201,63 +1415,128 @@ class Database:
                     )
                 elif pay_currency == "USD_CONVERTED":
                     usd_spent = round(effective_bid / RUB_PER_USD, 2)
-                    await db.execute(
-                        "UPDATE users SET usd = usd - ? WHERE user_id = ?",
-                        (usd_spent, bidder_id),
-                    )
+                    await db.execute("UPDATE users SET usd = usd - ? WHERE user_id = ?", (usd_spent, bidder_id))
                 elif pay_currency == "RUB_CONVERTED":
                     rub_spent = round(effective_bid * RUB_PER_USD, 2)
-                    await db.execute(
-                        "UPDATE users SET rub = rub - ? WHERE user_id = ?",
-                        (rub_spent, bidder_id),
-                    )
+                    await db.execute("UPDATE users SET rub = rub - ? WHERE user_id = ?", (rub_spent, bidder_id))
 
                 await db.execute(
                     """
                     UPDATE auctions
-                    SET current_bid = ?, highest_bidder_id = ?
+                    SET current_bid = ?, highest_bidder_id = ?, last_bid_at = ?, status = 'outbid_2m'
                     WHERE auction_id = ?
                     """,
-                    (effective_bid, bidder_id, auction_id),
+                    (effective_bid, bidder_id, now, auction_id),
                 )
                 await db.commit()
-        return True, f"Ставка {effective_bid:,.2f} {curr_label} принята!"
 
-    async def settle_finished_auctions(self) -> None:
-        now = time.time()
+        return (
+            True,
+            f"✅ Ставка <b>{effective_bid:,.2f} {curr_label}</b> принята! Если в течение <b>2 минут</b> никто не перебьёт — лот ваш.",
+            int(auc["seller_id"]),
+        )
+
+    # ================= КОСТИ ОНЛАЙН (ТОЛЬКО ЖИВЫЕ ИГРОКИ, ДО 5 МЕСТ) =================
+
+    async def create_dice_room(self, creator_id: int, bet_rub: float, max_seats: int) -> Tuple[bool, str, Optional[int]]:
+        if bet_rub <= 0:
+            return False, "Ставка должна быть больше 0.", None
+        if max_seats < 2 or max_seats > 5:
+            return False, "Количество мест в комнате должно быть от 2 до 5.", None
+
         async with self._lock:
             async with aiosqlite.connect(self.db_path) as db:
                 db.row_factory = aiosqlite.Row
-                cur = await db.execute("SELECT * FROM auctions WHERE status = 'active' AND ends_at <= ?", (now,))
-                rows = await cur.fetchall()
-                for auc in rows:
-                    curr = auc["currency"]
-                    bal_field = "rub" if curr == "RUB" else "usd"
-                    winner_id = auc["highest_bidder_id"]
-                    if winner_id:
-                        cur_w = await db.execute("SELECT businesses_json FROM users WHERE user_id = ?", (winner_id,))
-                        w_row = await cur_w.fetchone()
-                        if w_row:
-                            w_biz = json.loads(w_row["businesses_json"] or "{}")
-                            w_biz[auc["biz_id"]] = int(w_biz.get(auc["biz_id"], 0)) + 1
-                            await db.execute(
-                                "UPDATE users SET businesses_json = ? WHERE user_id = ?",
-                                (json.dumps(w_biz, ensure_ascii=False), winner_id),
-                            )
-                        await db.execute(
-                            f"UPDATE users SET {bal_field} = {bal_field} + ? WHERE user_id = ?",
-                            (float(auc["current_bid"]), auc["seller_id"]),
-                        )
-                    else:
-                        cur_s = await db.execute("SELECT businesses_json FROM users WHERE user_id = ?", (auc["seller_id"],))
-                        s_row = await cur_s.fetchone()
-                        if s_row:
-                            s_biz = json.loads(s_row["businesses_json"] or "{}")
-                            s_biz[auc["biz_id"]] = int(s_biz.get(auc["biz_id"], 0)) + 1
-                            await db.execute(
-                                "UPDATE users SET businesses_json = ? WHERE user_id = ?",
-                                (json.dumps(s_biz, ensure_ascii=False), auc["seller_id"]),
-                            )
-                    await db.execute("UPDATE auctions SET status = 'closed' WHERE auction_id = ?", (auc["auction_id"],))
-                if rows:
-                    await db.commit()
+                cur = await db.execute("SELECT rub FROM users WHERE user_id = ?", (creator_id,))
+                row = await cur.fetchone()
+                if not row or float(row["rub"]) < bet_rub:
+                    return False, "❌ Недостаточно рублей для создания комнаты с такой ставкой.", None
+
+                players = [creator_id]
+                await db.execute(
+                    "UPDATE users SET rub = rub - ? WHERE user_id = ?",
+                    (bet_rub, creator_id),
+                )
+                cur_ins = await db.execute(
+                    """
+                    INSERT INTO dice_rooms (creator_id, bet_rub, max_seats, players_json, status, created_at)
+                    VALUES (?, ?, ?, ?, 'open', ?)
+                    """,
+                    (creator_id, bet_rub, max_seats, json.dumps(players), time.time()),
+                )
+                room_id = cur_ins.lastrowid
+                await db.commit()
+        return True, f"🎲 Комната #{room_id} создана! Ставка: <b>{bet_rub:,.2f} ₽</b>, мест: <b>1/{max_seats}</b>.", room_id
+
+    async def join_dice_room(self, user_id: int, room_id: int) -> Tuple[bool, str]:
+        async with self._lock:
+            async with aiosqlite.connect(self.db_path) as db:
+                db.row_factory = aiosqlite.Row
+                cur = await db.execute("SELECT * FROM dice_rooms WHERE room_id = ? AND status = 'open'", (room_id,))
+                room = await cur.fetchone()
+                if not room:
+                    return False, "Комната закрыта или не найдена."
+
+                players: List[int] = json.loads(room["players_json"] or "[]")
+                if user_id in players:
+                    return False, "Вы уже в этой комнате."
+                if len(players) >= int(room["max_seats"]):
+                    return False, "Все места в комнате уже заняты."
+
+                bet_rub = float(room["bet_rub"])
+                cur_u = await db.execute("SELECT rub FROM users WHERE user_id = ?", (user_id,))
+                u_row = await cur_u.fetchone()
+                if not u_row or float(u_row["rub"]) < bet_rub:
+                    return False, f"❌ Недостаточно рублей (нужно {bet_rub:,.2f} ₽)."
+
+                players.append(user_id)
+                await db.execute("UPDATE users SET rub = rub - ? WHERE user_id = ?", (bet_rub, user_id))
+                await db.execute(
+                    "UPDATE dice_rooms SET players_json = ? WHERE room_id = ?",
+                    (json.dumps(players), room_id),
+                )
+                await db.commit()
+        return True, f"✅ Вы вошли в комнату #{room_id} ({len(players)}/{room['max_seats']} игроков)."
+
+    async def finish_dice_room(self, room_id: int, requester_id: Optional[int] = None) -> Tuple[bool, str, List[int]]:
+        import random
+
+        async with self._lock:
+            async with aiosqlite.connect(self.db_path) as db:
+                db.row_factory = aiosqlite.Row
+                cur = await db.execute("SELECT * FROM dice_rooms WHERE room_id = ? AND status = 'open'", (room_id,))
+                room = await cur.fetchone()
+                if not room:
+                    return False, "Комната уже завершена или не найдена.", []
+
+                if requester_id is not None and int(room["creator_id"]) != int(requester_id):
+                    return False, "Запустить игру может только создатель комнаты.", []
+
+                players: List[int] = json.loads(room["players_json"] or "[]")
+                if len(players) < 2:
+                    return False, "Для старта нужно минимум 2 живых игрока.", []
+
+                bet_rub = float(room["bet_rub"])
+                pot = round(bet_rub * len(players), 2)
+
+                rolls: Dict[int, int] = {pid: random.randint(1, 6) for pid in players}
+                max_roll = max(rolls.values())
+                winners = [pid for pid, val in rolls.items() if val == max_roll]
+                prize_each = round(pot / len(winners), 2)
+
+                for wid in winners:
+                    await db.execute("UPDATE users SET rub = rub + ? WHERE user_id = ?", (prize_each, wid))
+
+                await db.execute("UPDATE dice_rooms SET status = 'finished' WHERE room_id = ?", (room_id,))
+                await db.commit()
+
+        lines = [f"🎲 <b>Кости онлайн — Комната #{room_id} завершена!</b>", f"Банк: <b>{pot:,.2f} ₽</b>\n"]
+        for pid, val in rolls.items():
+            mark = " 🏆" if pid in winners else ""
+            lines.append(f"• Игрок <code>{pid}</code> выбросил: <b>{val}</b>{mark}")
+        lines.append(f"\nПобедитель(и) получают по <b>{prize_each:,.2f} ₽</b>!")
+
+        for pid in players:
+            await self.distribute_limited_biz_profit("casino", bet_rub)
+
+        return True, "\n".join(lines), players
