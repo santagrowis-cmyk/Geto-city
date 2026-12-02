@@ -17,8 +17,6 @@ AUCTION_OUTBID_WINDOW_SEC = 2 * 60
 
 MAX_LEVEL = 20
 
-# Плавная шкала опыта: порог XP для достижения уровня L (L = 1..20)
-# Рассчитана так, чтобы 20-й уровень достигался примерно за ~14 дней активной игры
 LEVEL_XP_THRESHOLDS: Dict[int, int] = {
     1: 0,
     2: 60,
@@ -42,7 +40,6 @@ LEVEL_XP_THRESHOLDS: Dict[int, int] = {
     20: 8600,
 }
 
-# Бонусы на уровнях без новой профессии (3, 4, 6, 7, 9, 11, 12, 13, 15, 16, 18)
 LEVEL_BONUSES: Dict[int, Dict[str, Any]] = {
     3: {"title": "Бонус ур. 3", "pay_bonus_pct": 4, "xp_bonus_pct": 5, "desc": "+4% к зарплате на работах и +5% к опыту"},
     4: {"title": "Бонус ур. 4", "pay_bonus_pct": 5, "xp_bonus_pct": 5, "desc": "+5% к зарплате на работах и +5% к опыту"},
@@ -190,52 +187,37 @@ def parse_job_craft_id(item_id: str) -> Optional[Tuple[str, str]]:
     return job_id, RARITIES_ORDER[r_num - 1]
 
 
+# Крафт-инструменты за доллары ($)
 SHOP_CRAFT_ITEMS: Dict[str, Dict[str, Any]] = {
-    "cr_leg_1": {
-        "id": "cr_leg_1",
-        "name": "Хроно-бур «Атлант»",
-        "rarity": "Легендарный",
-        "shop_usd": 150,
-        "work_mult": 1.32,
+    "cr_dollar_1": {
+        "id": "cr_dollar_1",
+        "name": "Набор мастера (+15% к ЗП)",
+        "emoji": "🔧",
+        "rarity": "Редкий",
+        "shop_usd": 25,
+        "work_mult": 1.15,
         "cd_mult": 1.0,
-        "sell_rub": 28000,
+        "sell_rub": 4500,
     },
-    "cr_leg_2": {
-        "id": "cr_leg_2",
-        "name": "Квантовый манипулятор",
-        "rarity": "Легендарный",
-        "shop_usd": 150,
-        "work_mult": 1.35,
+    "cr_dollar_2": {
+        "id": "cr_dollar_2",
+        "name": "Профи-комплект (+30% к ЗП)",
+        "emoji": "⚙️",
+        "rarity": "Эпический",
+        "shop_usd": 60,
+        "work_mult": 1.30,
         "cd_mult": 1.0,
-        "sell_rub": 30000,
-    },
-    "cr_myth_1": {
-        "id": "cr_myth_1",
-        "name": "Ядро гипер-синтеза",
-        "rarity": "Мифический",
-        "shop_usd": 500,
-        "work_mult": 1.55,
-        "cd_mult": 1.0,
-        "sell_rub": 85000,
-    },
-    "cr_myth_2": {
-        "id": "cr_myth_2",
-        "name": "Перчатка Творца",
-        "rarity": "Мифический",
-        "shop_usd": 500,
-        "work_mult": 1.60,
-        "cd_mult": 1.0,
-        "sell_rub": 95000,
+        "sell_rub": 12000,
     },
 }
 
+# Еда за доллары ($) с указанными ценами: Шаурма = 5$, Стейк = 8$, Эликсир бодрости = 15$
 FOOD_ITEMS: Dict[str, Dict[str, Any]] = {
-    "food_1": {"id": "food_1", "name": "Шаурма «Бомба»", "energy": 25, "price_usd": 10, "price_rub": 2000},
-    "food_2": {"id": "food_2", "name": "Стейк Прайм", "energy": 60, "price_usd": 22, "price_rub": 4500},
-    "food_3": {"id": "food_3", "name": "Эликсир бодрости", "energy": 100, "price_usd": 35, "price_rub": 7000},
+    "food_1": {"id": "food_1", "name": "Шаурма «Бомба»", "emoji": "🌯", "energy": 25, "price_usd": 5, "price_rub": 2000},
+    "food_2": {"id": "food_2", "name": "Стейк Прайм", "emoji": "🥩", "energy": 60, "price_usd": 8, "price_rub": 4500},
+    "food_3": {"id": "food_3", "name": "Эликсир бодрости", "emoji": "⚡", "energy": 100, "price_usd": 15, "price_rub": 7000},
 }
 
-# Уровни открытия и плавная шкала времени работы (от 3 сек до 90 сек) и зарплаты (от..до)
 JOBS: Dict[str, Dict[str, Any]] = {
     "job_mine": {
         "id": "job_mine",
@@ -374,7 +356,6 @@ JOBS: Dict[str, Dict[str, Any]] = {
     },
 }
 
-# На вкладке «Бизнесы» продаются только 3 бизнеса: Супермаркет, Кафе, Ресторан.
 STOREFRONT_BIZ_IDS: List[str] = [
     "biz_supermarket",
     "biz_cafe",
@@ -421,7 +402,6 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "cut_pct": 0.0,
         "min_auction_rub": 380000,
     },
-    # Лимитированные бизнесы — изначально стоят на аукционе с минимальной ставкой
     "biz_work_builder": {
         "id": "biz_work_builder",
         "name": "Строительная корпорация",
@@ -654,7 +634,6 @@ def calculate_level_from_xp(xp: int) -> int:
 
 
 def get_bonus_multipliers_for_level(level: int) -> Tuple[float, float]:
-    """Возвращает (pay_mult, xp_mult) от накопленных левел-бонусов."""
     pay_pct = 0.0
     xp_pct = 0.0
     for l_num, binfo in LEVEL_BONUSES.items():
@@ -827,13 +806,18 @@ class Database:
                     (bid,),
                 )
 
-            # Изначально все лимитированные бизнесы находятся на аукционе с минимальной ставкой
             now = time.time()
-            cur_auc_any = await db.execute("SELECT COUNT(*) AS cnt FROM auctions")
-            r_any = await cur_auc_any.fetchone()
-            if int(r_any[0]) == 0:
-                for bid, bcfg in BUSINESSES.items():
-                    if bcfg.get("limited"):
+            for bid, bcfg in BUSINESSES.items():
+                if bcfg.get("limited"):
+                    cur_lot = await db.execute(
+                        """
+                        SELECT auction_id FROM auctions
+                        WHERE biz_id = ? AND status IN ('waiting_24h', 'bidding_30m', 'outbid_2m')
+                        LIMIT 1
+                        """,
+                        (bid,),
+                    )
+                    if await cur_lot.fetchone() is None:
                         min_p = float(bcfg.get("min_auction_rub") or bcfg["price_rub"])
                         await db.execute(
                             """
@@ -1466,8 +1450,6 @@ class Database:
                 if expired:
                     await db.commit()
 
-    # ================= АУКЦИОН (МИН. СТАВКА + 24ч -> 30м -> 2м) =================
-
     async def create_limited_business_auction(
         self, seller_id: int, biz_id: str, currency: str, min_price: float
     ) -> Tuple[bool, str]:
@@ -1620,7 +1602,6 @@ class Database:
                                     ),
                                 })
                             else:
-                                # Системный лот перезапускает новое 30-минутное окно
                                 await db.execute(
                                     "UPDATE auctions SET bidding_starts_at = ?, bidding_ends_at = ? WHERE auction_id = ?",
                                     (now, now + AUCTION_BID_WINDOW_SEC, aid),
@@ -1734,8 +1715,6 @@ class Database:
             f"✅ Ставка <b>{effective_bid:,.2f} {curr_label}</b> принята! Если в течение <b>2 минут</b> никто не перебьёт — лот ваш.",
             int(auc["seller_id"]),
         )
-
-    # ================= КОСТИ ОНЛАЙН =================
 
     async def create_dice_room(self, creator_id: int, bet_rub: float, max_seats: int) -> Tuple[bool, str, Optional[int]]:
         if bet_rub <= 0:
