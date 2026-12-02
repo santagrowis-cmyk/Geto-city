@@ -33,14 +33,13 @@ from database import (
     JOBS,
     LEVEL_BONUSES,
     LEVEL_XP_THRESHOLDS,
-    LIMITED_BIZ_IDS,
     MAX_LEVEL,
     MONTH_PASS_DURATION_SEC,
     MONTH_PASS_PRICE_USD,
     RARITIES_ORDER,
-    RARITY_BASE_WEIGHTS,
     RARITY_EFFECTS,
     RARITY_PASS_WEIGHT_DELTA,
+    RARITY_BASE_WEIGHTS,
     RESOURCES,
     RUB_PER_USD,
     SHOP_CRAFT_ITEMS,
@@ -53,7 +52,8 @@ from database import (
 )
 
 BOT_TOKEN = (os.getenv("BOT_TOKEN") or "").strip()
-ADMIN_USER_ID = 8850597544
+_raw_admin_id = (os.getenv("ADMIN_USER_ID") or "").strip()
+ADMIN_USER_ID: Optional[int] = int(_raw_admin_id) if _raw_admin_id.isdigit() else None
 
 MAX_BIZ_UPGRADE_LEVEL = 5
 MAX_HOUSES_TOTAL = 15
@@ -122,10 +122,19 @@ class GameStates(StatesGroup):
 
 
 ACTIVE_BJ: Dict[int, Dict[str, object]] = {}
+BJ_LOCKS: Dict[int, asyncio.Lock] = {}
+
+
+def _get_bj_lock(user_id: int) -> asyncio.Lock:
+    lock = BJ_LOCKS.get(user_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        BJ_LOCKS[user_id] = lock
+    return lock
 
 
 def is_admin(user_id: Optional[int]) -> bool:
-    return user_id == ADMIN_USER_ID
+    return ADMIN_USER_ID is not None and user_id == ADMIN_USER_ID
 
 
 def main_reply_kb(user_id: Optional[int] = None) -> ReplyKeyboardMarkup:
@@ -692,11 +701,32 @@ def _job_finished_kb(job_id: str) -> InlineKeyboardMarkup:
     ])
 
 
+async def _settle_expired_jobs_for_user(bot: Bot, user: dict) -> dict:
+    active_job_id = str(user.get("active_job_id") or "")
+    active_ends = float(user.get("active_job_ends_at") or 0.0)
+    now = time.time()
+    if active_job_id and 0 < active_ends <= now:
+        _, result_text = await db.complete_job_process(int(user["user_id"]), active_job_id)
+        try:
+            await bot.send_message(
+                int(user["user_id"]),
+                result_text,
+                reply_markup=_job_finished_kb(active_job_id),
+                parse_mode="HTML",
+            )
+        except Exception:
+            pass
+        refreshed = await db.get_user(int(user["user_id"]))
+        return refreshed or user
+    return user
+
+
 @dp.message(F.text == "💼 Работы")
 async def menu_jobs(message: Message, state: FSMContext) -> None:
     await state.clear()
     await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
     user = await db.get_user(message.from_user.id)
+    user = await _settle_expired_jobs_for_user(message.bot, user)
     now = time.time()
 
     active_ends = float(user.get("active_job_ends_at") or 0.0)
@@ -782,9 +812,9 @@ async def cb_job_view(cb: CallbackQuery) -> None:
 
 
 async def _run_job_background(bot: Bot, user_id: int, job_id: str, duration_sec: float) -> None:
+    await asyncio.sleep(duration_sec)
+    _, result_text = await db.complete_job_process(user_id, job_id)
     try:
-        await asyncio.sleep(duration_sec)
-        _, result_text = await db.complete_job_process(user_id, job_id)
         await bot.send_message(
             user_id,
             result_text,
@@ -1045,52 +1075,61 @@ def bj_turn_kb() -> InlineKeyboardMarkup:
 @dp.callback_query(F.data.startswith("bj:bet:"))
 async def cb_bj_bet(cb: CallbackQuery) -> None:
     pct = int(cb.data.split(":", 2)[2])
-    user = await db.get_user(cb.from_user.id)
-    bal = float(user["rub"])
-    bet = round(bal * (pct / 100.0), 2)
-    if bet <= 0 or bal < bet:
-        await send_fast(cb, "❌ Недостаточно средств для этой ставки.", InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="cas:bj_menu")]]))
-        return
+    uid = cb.from_user.id
+    async with _get_bj_lock(uid):
+        if uid in ACTIVE_BJ:
+            await send_fast(cb, "У вас уже идёт активный раунд Блэкджека.", bj_turn_kb())
+            return
 
-    new_bal = round(bal - bet, 2)
-    await db.save_user_fields(cb.from_user.id, {"rub": new_bal})
+        user = await db.get_user(uid)
+        bal = float(user["rub"])
+        bet = round(bal * (pct / 100.0), 2)
+        if bet <= 0 or bal < bet:
+            await send_fast(
+                cb,
+                "❌ Недостаточно средств для этой ставки.",
+                InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="cas:bj_menu")]]),
+            )
+            return
 
-    player_cards = [draw_card(), draw_card()]
-    dealer_cards = [draw_card(), draw_card()]
-    p_pts = hand_points(player_cards)
+        new_bal = round(bal - bet, 2)
+        await db.save_user_fields(uid, {"rub": new_bal})
 
-    if p_pts == 21:
-        win_rub = round(bet * 2.0, 2)
-        final_bal = round(new_bal + win_rub, 2)
-        await db.save_user_fields(cb.from_user.id, {"rub": final_bal})
-        await db.add_biz_treasury("biz_casino", round(bet * 0.05, 2))
-        ACTIVE_BJ.pop(cb.from_user.id, None)
+        player_cards = [draw_card(), draw_card()]
+        dealer_cards = [draw_card(), draw_card()]
+        p_pts = hand_points(player_cards)
+
+        if p_pts == 21:
+            win_rub = round(bet * 2.0, 2)
+            final_bal = round(new_bal + win_rub, 2)
+            await db.save_user_fields(uid, {"rub": final_bal})
+            await db.add_biz_treasury("biz_casino", round(bet * 0.05, 2))
+            await send_fast(
+                cb,
+                f"🃏 <b>Блэкджек! Мгновенная победа — 21 очко!</b>\n"
+                f"Ваши карты: <b>{format_cards(player_cards)}</b> (<b>21</b>)\n"
+                f"Карты дилера: <b>{format_cards(dealer_cards)}</b> ({hand_points(dealer_cards)})\n"
+                f"💵 Выигрыш: <b>+{win_rub:,.2f} ₽</b> | Баланс: <b>{final_bal:,.2f} ₽</b>",
+                InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="🔄 Сыграть ещё", callback_data="cas:bj_menu")],
+                    [InlineKeyboardButton(text="⬅️ В казино", callback_data="cas:root")],
+                ]),
+            )
+            return
+
+        ACTIVE_BJ[uid] = {
+            "bet": bet,
+            "player": player_cards,
+            "dealer": dealer_cards,
+        }
+        dealer_first_pts = card_value(dealer_cards[0].split("_")[0])
         await send_fast(
             cb,
-            f"🃏 <b>Блэкджек! Мгновенная победа — 21 очко!</b>\n"
-            f"Ваши карты: <b>{format_cards(player_cards)}</b> (<b>21</b>)\n"
-            f"Карты дилера: <b>{format_cards(dealer_cards)}</b> ({hand_points(dealer_cards)})\n"
-            f"💵 Выигрыш: <b>+{win_rub:,.2f} ₽</b> | Баланс: <b>{final_bal:,.2f} ₽</b>",
-            InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="🔄 Сыграть ещё", callback_data="cas:bj_menu")],
-                [InlineKeyboardButton(text="⬅️ В казино", callback_data="cas:root")],
-            ]),
+            f"🃏 <b>Раунд начался!</b> Ставка: <b>{bet:,.2f} ₽</b>\n"
+            f"Дилер (открыта 1 карта): <b>{dealer_cards[0].replace('_', '')}</b> [🂠] (~<b>{dealer_first_pts}</b>)\n"
+            f"Ваши карты: <b>{format_cards(player_cards)}</b> — очков: <b>{p_pts}</b>",
+            bj_turn_kb(),
         )
-        return
-
-    ACTIVE_BJ[cb.from_user.id] = {
-        "bet": bet,
-        "player": player_cards,
-        "dealer": dealer_cards,
-    }
-    dealer_first_pts = card_value(dealer_cards[0].split("_")[0])
-    await send_fast(
-        cb,
-        f"🃏 <b>Раунд начался!</b> Ставка: <b>{bet:,.2f} ₽</b>\n"
-        f"Дилер (открыта 1 карта): <b>{dealer_cards[0].replace('_', '')}</b> [🂠] (~<b>{dealer_first_pts}</b>)\n"
-        f"Ваши карты: <b>{format_cards(player_cards)}</b> — очков: <b>{p_pts}</b>",
-        bj_turn_kb(),
-    )
 
 
 async def _resolve_bj_stand(cb: CallbackQuery, uid: int, sess: Dict[str, object]) -> None:
@@ -1140,40 +1179,50 @@ async def _resolve_bj_stand(cb: CallbackQuery, uid: int, sess: Dict[str, object]
 @dp.callback_query(F.data == "bj:hit")
 async def cb_bj_hit(cb: CallbackQuery) -> None:
     uid = cb.from_user.id
-    sess = ACTIVE_BJ.get(uid)
-    if not sess:
-        await send_fast(cb, "Активный раунд не найден.", InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🃏 В Блэкджек", callback_data="cas:bj_menu")]]))
-        return
+    async with _get_bj_lock(uid):
+        sess = ACTIVE_BJ.get(uid)
+        if not sess:
+            await send_fast(
+                cb,
+                "Активный раунд не найден.",
+                InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🃏 В Блэкджек", callback_data="cas:bj_menu")]]),
+            )
+            return
 
-    player_cards: List[str] = list(sess["player"])
-    player_cards.append(draw_card())
-    sess["player"] = player_cards
-    p_pts = hand_points(player_cards)
+        player_cards: List[str] = list(sess["player"])
+        player_cards.append(draw_card())
+        sess["player"] = player_cards
+        p_pts = hand_points(player_cards)
 
-    if p_pts >= 21:
-        ACTIVE_BJ.pop(uid, None)
-        await _resolve_bj_stand(cb, uid, sess)
-        return
+        if p_pts >= 21:
+            ACTIVE_BJ.pop(uid, None)
+            await _resolve_bj_stand(cb, uid, sess)
+            return
 
-    dealer_cards: List[str] = list(sess["dealer"])
-    dealer_first_pts = card_value(dealer_cards[0].split("_")[0])
-    await send_fast(
-        cb,
-        f"🃏 Ставка: <b>{float(sess['bet']):,.2f} ₽</b>\n"
-        f"Дилер (открыта 1 карта): <b>{dealer_cards[0].replace('_', '')}</b> [🂠] (~<b>{dealer_first_pts}</b>)\n"
-        f"Ваши карты: <b>{format_cards(player_cards)}</b> — очков: <b>{p_pts}</b>",
-        bj_turn_kb(),
-    )
+        dealer_cards: List[str] = list(sess["dealer"])
+        dealer_first_pts = card_value(dealer_cards[0].split("_")[0])
+        await send_fast(
+            cb,
+            f"🃏 Ставка: <b>{float(sess['bet']):,.2f} ₽</b>\n"
+            f"Дилер (открыта 1 карта): <b>{dealer_cards[0].replace('_', '')}</b> [🂠] (~<b>{dealer_first_pts}</b>)\n"
+            f"Ваши карты: <b>{format_cards(player_cards)}</b> — очков: <b>{p_pts}</b>",
+            bj_turn_kb(),
+        )
 
 
 @dp.callback_query(F.data == "bj:stand")
 async def cb_bj_stand(cb: CallbackQuery) -> None:
     uid = cb.from_user.id
-    sess = ACTIVE_BJ.pop(uid, None)
-    if not sess:
-        await send_fast(cb, "Активный раунд не найден.", InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🃏 В Блэкджек", callback_data="cas:bj_menu")]]))
-        return
-    await _resolve_bj_stand(cb, uid, sess)
+    async with _get_bj_lock(uid):
+        sess = ACTIVE_BJ.pop(uid, None)
+        if not sess:
+            await send_fast(
+                cb,
+                "Активный раунд не найден.",
+                InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🃏 В Блэкджек", callback_data="cas:bj_menu")]]),
+            )
+            return
+        await _resolve_bj_stand(cb, uid, sess)
 
 
 @dp.callback_query(F.data == "cas:dice_menu")
@@ -2588,7 +2637,7 @@ async def cb_guide_home(cb: CallbackQuery) -> None:
         await cb.message.answer("🏠 Главное меню", reply_markup=main_reply_kb(cb.from_user.id))
 
 
-# ================= АДМИНКА (ТОЛЬКО ДЛЯ 8850597544) =================
+# ================= АДМИНКА =================
 
 def _admin_root_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -2742,15 +2791,31 @@ async def msg_adm_give_other(message: Message, state: FSMContext) -> None:
 
 # ================= ФОНОВЫЙ ТАЙМЕР + HEALTH SERVER =================
 
-async def background_watcher_loop(bot: Bot) -> None:
-    while True:
+async def _process_overdue_jobs(bot: Bot) -> None:
+    now = time.time()
+    pool = await db.get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT user_id, active_job_id FROM users WHERE active_job_id != '' AND active_job_ends_at > 0 AND active_job_ends_at <= $1",
+            now,
+        )
+    for r in rows:
+        uid = int(r["user_id"])
+        jid = str(r["active_job_id"])
+        _, result_text = await db.complete_job_process(uid, jid)
         try:
-            notes = await db.tick_auctions()
-            await _push_auction_notifications(bot, notes)
-            await db.process_daily_bank_treasury()
-            await db.process_expired_rentals()
+            await bot.send_message(uid, result_text, reply_markup=_job_finished_kb(jid), parse_mode="HTML")
         except Exception:
             pass
+
+
+async def background_watcher_loop(bot: Bot) -> None:
+    while True:
+        notes = await db.tick_auctions()
+        await _push_auction_notifications(bot, notes)
+        await db.process_daily_bank_treasury()
+        await db.process_expired_rentals()
+        await _process_overdue_jobs(bot)
         await asyncio.sleep(15)
 
 
@@ -2758,7 +2823,7 @@ async def _health_handler(request: web.Request) -> web.Response:
     return web.Response(text="OK")
 
 
-async def start_health_server() -> None:
+async def start_health_server() -> web.AppRunner:
     port = int(os.getenv("PORT", "10000"))
     app = web.Application()
     app.router.add_get("/", _health_handler)
@@ -2767,16 +2832,26 @@ async def start_health_server() -> None:
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", port)
     await site.start()
+    return runner
 
 
 async def main() -> None:
     if not BOT_TOKEN:
         raise RuntimeError("Не задана переменная окружения BOT_TOKEN!")
     await db.init()
-    await start_health_server()
+    runner = await start_health_server()
     bot = Bot(token=BOT_TOKEN)
-    asyncio.create_task(background_watcher_loop(bot))
-    await dp.start_polling(bot)
+    watcher_task = asyncio.create_task(background_watcher_loop(bot))
+    try:
+        await dp.start_polling(bot)
+    finally:
+        watcher_task.cancel()
+        try:
+            await watcher_task
+        except asyncio.CancelledError:
+            pass
+        await bot.session.close()
+        await runner.cleanup()
 
 
 if __name__ == "__main__":
