@@ -18,7 +18,6 @@ RARITIES_ORDER: List[str] = [
     "Мифический",
 ]
 
-# Базовые веса редкостей при крафте (в процентах). Месячный пропуск смещает шансы в сторону редких/легендарных/мифических.
 RARITY_BASE_WEIGHTS: Dict[str, float] = {
     "Обычный": 42.0,
     "Редкий": 27.0,
@@ -35,7 +34,6 @@ RARITY_PASS_WEIGHT_DELTA: Dict[str, float] = {
     "Мифический": 2.5,
 }
 
-# Множители зарплаты и кулдауна для каждой редкости скрафченного предмета на выбранной работе
 RARITY_EFFECTS: Dict[str, Dict[str, Any]] = {
     "Обычный": {"work_mult": 1.06, "cd_mult": 0.96, "sell_rub": 1500},
     "Редкий": {"work_mult": 1.14, "cd_mult": 0.92, "sell_rub": 4200},
@@ -44,7 +42,6 @@ RARITY_EFFECTS: Dict[str, Dict[str, Any]] = {
     "Мифический": {"work_mult": 1.65, "cd_mult": 0.72, "sell_rub": 75000},
 }
 
-# Стоимость одной попытки крафта на работу (в ресурсах)
 JOB_CRAFT_COST: Dict[str, int] = {
     "res_iron": 3,
     "res_parts": 2,
@@ -59,7 +56,6 @@ RESOURCES: Dict[str, Dict[str, Any]] = {
     "res_parts": {"id": "res_parts", "name": "Заводские детали", "sell_rub": 450},
 }
 
-# Профессии, на которые можно скрафтить предмет 5 редкостей
 CRAFTABLE_JOBS: Dict[str, str] = {
     "job_builder": "Строитель",
     "job_trucker": "Дальнобойщик",
@@ -69,7 +65,6 @@ CRAFTABLE_JOBS: Dict[str, str] = {
     "job_hacker": "Хакер",
 }
 
-# Названия предметов по (job_id, rarity)
 JOB_CRAFT_NAMES: Dict[str, Dict[str, str]] = {
     "job_builder": {
         "Обычный": "Строительная каска и мастерок",
@@ -125,7 +120,6 @@ def parse_job_craft_id(item_id: str) -> Optional[Tuple[str, str]]:
     if not item_id.startswith("jcraft_"):
         return None
     parts = item_id.split("_")
-    # формат: jcraft_<job>_<name>_r<1..5>
     if len(parts) < 4 or not parts[-1].startswith("r") or not parts[-1][1:].isdigit():
         return None
     r_num = int(parts[-1][1:])
@@ -137,7 +131,6 @@ def parse_job_craft_id(item_id: str) -> Optional[Tuple[str, str]]:
     return job_id, RARITIES_ORDER[r_num - 1]
 
 
-# Доп. уникальные крафты из магазина за $
 SHOP_CRAFT_ITEMS: Dict[str, Dict[str, Any]] = {
     "cr_leg_1": {
         "id": "cr_leg_1",
@@ -183,7 +176,6 @@ FOOD_ITEMS: Dict[str, Dict[str, Any]] = {
     "food_3": {"id": "food_3", "name": "Эликсир бодрости", "energy": 100, "price_usd": 35, "price_rub": 7000},
 }
 
-# Начальные работы (шахта, завод, ферма — падают ресурсы) + крафтовые профессии
 JOBS: Dict[str, Dict[str, Any]] = {
     "job_mine": {
         "id": "job_mine",
@@ -986,4 +978,78 @@ class Database:
                 if effective_bid <= float(auc["current_bid"]):
                     return False, f"Ставка должна быть выше текущей ({float(auc['current_bid']):,.2f} {curr_label})."
 
-                prev
+                prev_bidder_id = auc["highest_bidder_id"]
+                prev_bid = float(auc["current_bid"])
+                if prev_bidder_id and prev_bidder_id != bidder_id:
+                    await db.execute(
+                        f"UPDATE users SET {bal_field} = {bal_field} + ? WHERE user_id = ?",
+                        (prev_bid, prev_bidder_id),
+                    )
+
+                if pay_currency == curr:
+                    await db.execute(
+                        f"UPDATE users SET {bal_field} = {bal_field} - ? WHERE user_id = ?",
+                        (effective_bid, bidder_id),
+                    )
+                elif pay_currency == "USD_CONVERTED":
+                    usd_spent = round(effective_bid / RUB_PER_USD, 2)
+                    await db.execute(
+                        "UPDATE users SET usd = usd - ? WHERE user_id = ?",
+                        (usd_spent, bidder_id),
+                    )
+                elif pay_currency == "RUB_CONVERTED":
+                    rub_spent = round(effective_bid * RUB_PER_USD, 2)
+                    await db.execute(
+                        "UPDATE users SET rub = rub - ? WHERE user_id = ?",
+                        (rub_spent, bidder_id),
+                    )
+
+                await db.execute(
+                    """
+                    UPDATE auctions
+                    SET current_bid = ?, highest_bidder_id = ?
+                    WHERE auction_id = ?
+                    """,
+                    (effective_bid, bidder_id, auction_id),
+                )
+                await db.commit()
+        return True, f"Ставка {effective_bid:,.2f} {curr_label} принята!"
+
+    async def settle_finished_auctions(self) -> None:
+        now = time.time()
+        async with self._lock:
+            async with aiosqlite.connect(self.db_path) as db:
+                db.row_factory = aiosqlite.Row
+                cur = await db.execute("SELECT * FROM auctions WHERE status = 'active' AND ends_at <= ?", (now,))
+                rows = await cur.fetchall()
+                for auc in rows:
+                    curr = auc["currency"]
+                    bal_field = "rub" if curr == "RUB" else "usd"
+                    winner_id = auc["highest_bidder_id"]
+                    if winner_id:
+                        cur_w = await db.execute("SELECT businesses_json FROM users WHERE user_id = ?", (winner_id,))
+                        w_row = await cur_w.fetchone()
+                        if w_row:
+                            w_biz = json.loads(w_row["businesses_json"] or "{}")
+                            w_biz[auc["biz_id"]] = int(w_biz.get(auc["biz_id"], 0)) + 1
+                            await db.execute(
+                                "UPDATE users SET businesses_json = ? WHERE user_id = ?",
+                                (json.dumps(w_biz, ensure_ascii=False), winner_id),
+                            )
+                        await db.execute(
+                            f"UPDATE users SET {bal_field} = {bal_field} + ? WHERE user_id = ?",
+                            (float(auc["current_bid"]), auc["seller_id"]),
+                        )
+                    else:
+                        cur_s = await db.execute("SELECT businesses_json FROM users WHERE user_id = ?", (auc["seller_id"],))
+                        s_row = await cur_s.fetchone()
+                        if s_row:
+                            s_biz = json.loads(s_row["businesses_json"] or "{}")
+                            s_biz[auc["biz_id"]] = int(s_biz.get(auc["biz_id"], 0)) + 1
+                            await db.execute(
+                                "UPDATE users SET businesses_json = ? WHERE user_id = ?",
+                                (json.dumps(s_biz, ensure_ascii=False), auc["seller_id"]),
+                            )
+                    await db.execute("UPDATE auctions SET status = 'closed' WHERE auction_id = ?", (auc["auction_id"],))
+                if rows:
+                    await db.commit()
