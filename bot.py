@@ -55,6 +55,7 @@ ADMIN_USER_ID = 8850597544
 ADMIN_IDS = {ADMIN_USER_ID}
 
 MAX_BIZ_UPGRADE_LEVEL = 5
+MAX_HOUSES_TOTAL = 15
 
 # Переход: текущий_уровень -> (шанс_успеха_в_процентах, множитель_от_цены_бизнеса)
 BIZ_UPGRADE_RULES: Dict[int, tuple[float, float]] = {
@@ -62,6 +63,48 @@ BIZ_UPGRADE_RULES: Dict[int, tuple[float, float]] = {
     2: (60.0, 1.0),
     3: (40.0, 1.8),
     4: (20.0, 3.0),
+}
+
+# Конфиг кейсов:
+# Обычные кейсы — за рубли (60% низкий, 35% средний, 5% премиум)
+# Люксовые кейсы — за доллары (90% средний, 10% премиум)
+CASES_CONFIG: Dict[str, dict] = {
+    "case_car_common": {
+        "id": "case_car_common",
+        "kind": "car",
+        "name": "Обычный автокейс",
+        "emoji": "🚘",
+        "currency": "RUB",
+        "price": 150_000.0,
+        "chances": [("low", 60.0), ("mid", 35.0), ("prem", 5.0)],
+    },
+    "case_car_lux": {
+        "id": "case_car_lux",
+        "kind": "car",
+        "name": "Люксовый автокейс",
+        "emoji": "🏎",
+        "currency": "USD",
+        "price": 120.0,
+        "chances": [("mid", 90.0), ("prem", 10.0)],
+    },
+    "case_house_common": {
+        "id": "case_house_common",
+        "kind": "house",
+        "name": "Обычный домокейс",
+        "emoji": "🏘",
+        "currency": "RUB",
+        "price": 200_000.0,
+        "chances": [("low", 60.0), ("mid", 35.0), ("prem", 5.0)],
+    },
+    "case_house_lux": {
+        "id": "case_house_lux",
+        "kind": "house",
+        "name": "Люксовый домокейс",
+        "emoji": "🏰",
+        "currency": "USD",
+        "price": 160.0,
+        "chances": [("mid", 90.0), ("prem", 10.0)],
+    },
 }
 
 db = Database()
@@ -91,9 +134,10 @@ def main_reply_kb(user_id: Optional[int] = None) -> ReplyKeyboardMarkup:
     rows: List[List[KeyboardButton]] = [
         [KeyboardButton(text="👤 Профиль"), KeyboardButton(text="💼 Работы")],
         [KeyboardButton(text="🔨 Крафт"), KeyboardButton(text="🎰 Казино")],
-        [KeyboardButton(text="🛒 Магазин"), KeyboardButton(text="🏪 Рынок и аренда")],
-        [KeyboardButton(text="🏛 Аукцион"), KeyboardButton(text="🏢 Бизнесы")],
-        [KeyboardButton(text="🏆 Рейтинги"), KeyboardButton(text="📖 Гайды")],
+        [KeyboardButton(text="🛒 Магазин"), KeyboardButton(text="📦 Кейсы")],
+        [KeyboardButton(text="🏪 Рынок и аренда"), KeyboardButton(text="🏛 Аукцион")],
+        [KeyboardButton(text="🏢 Бизнесы"), KeyboardButton(text="🏆 Рейтинги")],
+        [KeyboardButton(text="📖 Гайды")],
     ]
     if is_admin(user_id):
         rows.append([KeyboardButton(text="🛠 Админка")])
@@ -138,6 +182,60 @@ def format_duration(seconds: float) -> str:
     if m > 0:
         return f"{m}м {s}с"
     return f"{s}с"
+
+
+def is_craft_item_id(item_id: str) -> bool:
+    if item_id.startswith("jcraft_"):
+        return True
+    if item_id in SHOP_CRAFT_ITEMS:
+        return True
+    for jid, names in JOB_CRAFT_NAMES.items():
+        for r in RARITIES_ORDER:
+            if make_job_craft_id(jid, r) == item_id:
+                return True
+    return False
+
+
+def get_house_tier_class(hid: str) -> str:
+    h = HOUSES.get(hid, {})
+    if "class" in h:
+        return str(h["class"])
+    price = float(h.get("price_rub", 0))
+    if price >= 1_500_000:
+        return "prem"
+    if price >= 400_000:
+        return "mid"
+    return "low"
+
+
+def roll_case_tier(case_cfg: dict) -> str:
+    tiers = [t for t, _ in case_cfg["chances"]]
+    weights = [w for _, w in case_cfg["chances"]]
+    return random.choices(tiers, weights=weights, k=1)[0]
+
+
+def pick_case_reward(kind: str, tier_code: str) -> Optional[str]:
+    if kind == "car":
+        pool = [cid for cid, c in CARS.items() if str(c.get("class")) == tier_code]
+        if not pool:
+            pool = list(CARS.keys())
+        return random.choice(pool) if pool else None
+
+    if kind == "house":
+        pool = [hid for hid in HOUSES.keys() if get_house_tier_class(hid) == tier_code]
+        if not pool:
+            pool = list(HOUSES.keys())
+        return random.choice(pool) if pool else None
+
+    return None
+
+
+def tier_label_ru(tier_code: str) -> str:
+    return {
+        "low": "Низкий класс",
+        "mid": "Средний класс",
+        "prem": "Люкс / Премиум-класс",
+    }.get(tier_code, tier_code)
 
 
 def get_biz_levels_map(user: dict) -> Dict[str, int]:
@@ -288,6 +386,143 @@ async def menu_profile(message: Message, state: FSMContext) -> None:
     user = await db.get_user(u.id)
     text, kb = build_profile_text_and_kb(user)
     await send_fast(message, text, kb)
+
+
+# ================= КЕЙСЫ (АВТО И ДОМА — ОБЫЧНЫЕ ЗА ₽, ЛЮКСОВЫЕ ЗА $) =================
+
+def build_cases_screen(user: dict) -> tuple[str, InlineKeyboardMarkup]:
+    lines = [
+        "📦 <b>Кейсы (Машины и Дома)</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        f"Баланс: <b>{float(user['rub']):,.2f} ₽</b> | <b>{float(user['usd']):,.2f} $</b>\n",
+        "<b>Обычные кейсы (за ₽):</b>",
+        "• Низкий класс — <b>60%</b> · Средний — <b>35%</b> · Премиум — <b>5%</b>\n",
+        "<b>Люксовые кейсы (за $):</b>",
+        "• Средний класс — <b>90%</b> · Премиум — <b>10%</b>",
+    ]
+    rows: List[List[InlineKeyboardButton]] = []
+    for cid, cfg in CASES_CONFIG.items():
+        curr_sym = "₽" if cfg["currency"] == "RUB" else "$"
+        price_fmt = f"{cfg['price']:,.0f} {curr_sym}"
+        rows.append([
+            InlineKeyboardButton(
+                text=f"{cfg['emoji']} {cfg['name']} — {price_fmt}",
+                callback_data=f"case:open:{cid}",
+            )
+        ])
+    rows.append([InlineKeyboardButton(text="🚗 Гараж", callback_data="nav:garage")])
+    rows.append([InlineKeyboardButton(text="🏠 Мои дома", callback_data="nav:houses_owned")])
+    rows.append([InlineKeyboardButton(text="🏠 В главное меню", callback_data="jobs:close")])
+    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@dp.message(F.text == "📦 Кейсы")
+async def menu_cases(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
+    user = await db.get_user(message.from_user.id)
+    text, kb = build_cases_screen(user)
+    await send_fast(message, text, kb)
+
+
+@dp.callback_query(F.data == "nav:cases")
+async def cb_nav_cases(cb: CallbackQuery) -> None:
+    user = await db.get_user(cb.from_user.id)
+    text, kb = build_cases_screen(user)
+    await send_fast(cb, text, kb)
+
+
+@dp.callback_query(F.data.startswith("case:open:"))
+async def cb_case_open(cb: CallbackQuery) -> None:
+    cid = cb.data.split(":", 2)[2]
+    cfg = CASES_CONFIG.get(cid)
+    if not cfg:
+        return
+
+    user = await db.get_user(cb.from_user.id)
+    curr = cfg["currency"]
+    price = float(cfg["price"])
+
+    if curr == "RUB":
+        if float(user["rub"]) < price:
+            await send_fast(
+                cb,
+                f"❌ Недостаточно рублей для открытия «<b>{cfg['name']}</b>» (нужно <b>{price:,.0f} ₽</b>).",
+                InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад к кейсам", callback_data="nav:cases")]]),
+            )
+            return
+    else:
+        if float(user["usd"]) < price:
+            await send_fast(
+                cb,
+                f"❌ Недостаточно долларов для открытия «<b>{cfg['name']}</b>» (нужно <b>{price:,.0f} $</b>).",
+                InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад к кейсам", callback_data="nav:cases")]]),
+            )
+            return
+
+    if cfg["kind"] == "house":
+        houses_owned = dict(user["houses"] or {})
+        total_houses = sum(int(v) for v in houses_owned.values())
+        if total_houses >= MAX_HOUSES_TOTAL:
+            await send_fast(
+                cb,
+                f"❌ Достигнут лимит домов ({MAX_HOUSES_TOTAL}/{MAX_HOUSES_TOTAL}). Продайте или освободите место.",
+                InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад к кейсам", callback_data="nav:cases")]]),
+            )
+            return
+
+    tier_code = roll_case_tier(cfg)
+    reward_id = pick_case_reward(cfg["kind"], tier_code)
+    if not reward_id:
+        await send_fast(
+            cb,
+            "❌ Не удалось подобрать награду для этого класса.",
+            InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад к кейсам", callback_data="nav:cases")]]),
+        )
+        return
+
+    updates: Dict[str, object] = {}
+    if curr == "RUB":
+        updates["rub"] = round(float(user["rub"]) - price, 2)
+    else:
+        updates["usd"] = round(float(user["usd"]) - price, 2)
+
+    if cfg["kind"] == "car":
+        car = CARS[reward_id]
+        cars_list = list(user["cars"] or [])
+        if reward_id in cars_list:
+            comp_rub = round(float(car.get("price_rub", 50_000)) * 0.5, 2)
+            updates["rub"] = round(float(updates.get("rub", user["rub"])) + comp_rub, 2)
+            drop_line = (
+                f"🚗 Выпала машина: <b>{car['name']}</b> ({tier_label_ru(tier_code)})\n"
+                f"♻️ Она уже есть в гараже — начислена компенсация <b>+{comp_rub:,.0f} ₽</b>!"
+            )
+        else:
+            cars_list.append(reward_id)
+            updates["cars"] = cars_list
+            drop_line = f"🚗 Выпала машина: <b>{car['name']}</b> ({tier_label_ru(tier_code)}) — добавлена в гараж!"
+    else:
+        house = HOUSES[reward_id]
+        houses_owned = dict(user["houses"] or {})
+        houses_owned[reward_id] = int(houses_owned.get(reward_id, 0)) + 1
+        updates["houses"] = houses_owned
+        drop_line = f"🏠 Выпал дом: <b>{house['class_name']}</b> ({tier_label_ru(tier_code)}) — добавлен в недвижимость!"
+
+    await db.save_user_fields(cb.from_user.id, updates)
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"🔄 Открыть ещё ({cfg['name']})", callback_data=f"case:open:{cid}")],
+        [InlineKeyboardButton(text="📦 Все кейсы", callback_data="nav:cases")],
+        [InlineKeyboardButton(text="🏠 В главное меню", callback_data="jobs:close")],
+    ])
+    await send_fast(
+        cb,
+        f"🎉 <b>Открыт: {cfg['name']}!</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"🎲 Выпавший класс: <b>{tier_label_ru(tier_code)}</b>\n"
+        f"{drop_line}",
+        kb,
+    )
 
 
 # ================= БАНК =================
@@ -1052,6 +1287,7 @@ def shop_root_kb() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="⭐ Магазин за Stars", callback_data="shop:stars")],
         [InlineKeyboardButton(text="💲 Магазин за доллары ($)", callback_data="shop:usd")],
         [InlineKeyboardButton(text="₽ Магазин за рубли", callback_data="shop:rub")],
+        [InlineKeyboardButton(text="📦 Кейсы", callback_data="nav:cases")],
         [InlineKeyboardButton(text="🏠 В главное меню", callback_data="jobs:close")],
     ])
 
@@ -1122,6 +1358,12 @@ async def cb_shop_usd(cb: CallbackQuery) -> None:
         lines.append(f"• {em} {item['name']} — <b>{item['shop_usd']} $</b>")
         rows.append([InlineKeyboardButton(text=f"{em} {item['name']} ({item['shop_usd']}$)", callback_data=f"buy_usd:craft:{item_id}")])
 
+    lines.append("\n<b>💎 Люксовые кейсы за доллары:</b>")
+    for cid in ("case_car_lux", "case_house_lux"):
+        cfg = CASES_CONFIG[cid]
+        lines.append(f"• {cfg['emoji']} {cfg['name']} (90% средний / 10% премиум) — <b>{cfg['price']:,.0f} $</b>")
+        rows.append([InlineKeyboardButton(text=f"{cfg['emoji']} Купить {cfg['name']} ({cfg['price']:,.0f}$)", callback_data=f"case:open:{cid}")])
+
     lines.append(f"\n<b>🎟 Пропуск:</b>\n• 🎟 Месячный пропуск (30 дней) — <b>{MONTH_PASS_PRICE_USD} $</b>")
     rows.append([InlineKeyboardButton(text=f"🎟 Месячный пропуск ({MONTH_PASS_PRICE_USD}$)", callback_data="buy_usd:pass")])
     rows.append([InlineKeyboardButton(text="⬅️ Назад в магазин", callback_data="shop:root")])
@@ -1185,6 +1427,7 @@ async def cb_shop_rub(cb: CallbackQuery) -> None:
         InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🚗 Автосалон", callback_data="car_cls:low")],
             [InlineKeyboardButton(text="🏠 Дома", callback_data="shop:houses")],
+            [InlineKeyboardButton(text="📦 Обычные кейсы (₽)", callback_data="nav:cases")],
             [InlineKeyboardButton(text="⬅️ Назад в магазин", callback_data="shop:root")],
         ]),
     )
@@ -1240,12 +1483,12 @@ async def cb_shop_houses(cb: CallbackQuery) -> None:
     user = await db.get_user(cb.from_user.id)
     houses_owned = user["houses"]
     total_houses = sum(int(v) for v in houses_owned.values())
-    lines = [f"🏠 <b>Дома</b> (<b>{total_houses}/15</b>) | Баланс: <b>{user['rub']:,.2f} ₽</b>\n━━━━━━━━━━━━━━━━━━━━\n"]
+    lines = [f"🏠 <b>Дома</b> (<b>{total_houses}/{MAX_HOUSES_TOTAL}</b>) | Баланс: <b>{user['rub']:,.2f} ₽</b>\n━━━━━━━━━━━━━━━━━━━━\n"]
     rows: List[List[InlineKeyboardButton]] = []
     for hid, h in HOUSES.items():
         cnt = int(houses_owned.get(hid, 0))
         lines.append(f"• <b>{h['class_name']}</b> — <b>{h['price_rub']:,} ₽</b> ({cnt}/{h['max_buy']}, +{h['work_bonus_pct']}% ЗП, +{h['rating']}⭐)")
-        if cnt < int(h["max_buy"]) and total_houses < 15:
+        if cnt < int(h["max_buy"]) and total_houses < MAX_HOUSES_TOTAL:
             rows.append([InlineKeyboardButton(text=f"🏠 {h['class_name']} ({h['price_rub']:,}₽)", callback_data=f"buy_house:{hid}")])
     rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="shop:rub")])
     await send_fast(cb, "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows))
@@ -1259,7 +1502,7 @@ async def cb_buy_house(cb: CallbackQuery) -> None:
     houses_owned = dict(user["houses"])
     total_houses = sum(int(v) for v in houses_owned.values())
     cnt = int(houses_owned.get(hid, 0))
-    if total_houses >= 15 or cnt >= int(h["max_buy"]) or float(user["rub"]) < float(h["price_rub"]):
+    if total_houses >= MAX_HOUSES_TOTAL or cnt >= int(h["max_buy"]) or float(user["rub"]) < float(h["price_rub"]):
         await send_fast(cb, "❌ Невозможно купить дом (проверьте баланс и лимиты).", InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="shop:houses")]]))
         return
     houses_owned[hid] = cnt + 1
@@ -1284,9 +1527,9 @@ async def cb_houses_owned(cb: CallbackQuery) -> None:
 
 def market_hub_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🛍 Рынок игроков (купить / продать)", callback_data="hub:market_list")],
+        [InlineKeyboardButton(text="🛍 Рынок игроков (дома/авто/ресурсы/крафт)", callback_data="hub:market_list")],
         [InlineKeyboardButton(text="💰 Скупщик ресурсов за рубли", callback_data="hub:buyer")],
-        [InlineKeyboardButton(text="⏳ Аренда крафт-предметов", callback_data="hub:rentals")],
+        [InlineKeyboardButton(text="⏳ Аренда (только крафт-предметы)", callback_data="hub:rentals")],
         [InlineKeyboardButton(text="🏠 В главное меню", callback_data="jobs:close")],
     ])
 
@@ -1295,9 +1538,9 @@ def _market_hub_text() -> str:
     return (
         "🏪 <b>Рынок и аренда</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        "🛍 <b>Рынок игроков:</b> выставляйте предметы из инвентаря и покупайте у других игроков (комиссия 5%, с пропуском — 2%).\n"
+        "🛍 <b>Рынок игроков:</b> можно выставлять <b>дома</b>, <b>машины</b>, <b>ресурсы</b> и <b>крафт-предметы</b> (комиссия 5%, с пропуском — 2%).\n"
         "💰 <b>Скупщик:</b> мгновенная продажа добытых ресурсов по фиксированной цене.\n"
-        "⏳ <b>Аренда крафта:</b> сдавайте и берите крафт-предметы на часы для буста зарплаты."
+        "⏳ <b>Аренда крафта:</b> сдавать и брать можно <b>только крафт-предметы</b>."
     )
 
 
@@ -1322,15 +1565,16 @@ async def cb_hub_market_list(cb: CallbackQuery) -> None:
         lots = await cur.fetchall()
     lines = [
         "🛍 <b>Рынок игроков</b>",
-        "━━━━━━━━━━━━━━━━━━━━\n",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "Доступны: дома, машины, ресурсы и крафт-предметы.\n",
     ]
     rows: List[List[InlineKeyboardButton]] = []
     if not lots:
-        lines.append("Сейчас выставленных лотов нет. Вы можете выставить свой предмет кнопкой ниже.")
+        lines.append("Сейчас выставленных лотов нет. Вы можете выставить свой лот кнопкой ниже.")
     for lot in lots:
         lines.append(f"• <b>Лот #{lot['listing_id']}</b> — {lot['item_name']} (x{lot['qty']}) · <b>{lot['price_rub']:,.0f} ₽</b>")
         rows.append([InlineKeyboardButton(text=f"🛒 Купить лот #{lot['listing_id']} ({lot['price_rub']:,.0f} ₽)", callback_data=f"mkt:buy:{lot['listing_id']}")])
-    rows.append([InlineKeyboardButton(text="➕ Выставить свой предмет на рынок", callback_data="mkt:sell_prompt")])
+    rows.append([InlineKeyboardButton(text="➕ Выставить дом / авто / ресурс / крафт", callback_data="mkt:sell_prompt")])
     rows.append([InlineKeyboardButton(text="⬅️ Назад в Рынок и аренду", callback_data="hub:root")])
     await send_fast(cb, "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows))
 
@@ -1347,7 +1591,13 @@ async def cb_mkt_sell_prompt(cb: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(GameStates.market_sell_input)
     await send_fast(
         cb,
-        "Введите через пробел:\n<code>ID_предмета кол-во цена_в_рублях</code>\nПример: <code>res_iron 5 1000</code>",
+        "Введите через пробел:\n"
+        "<code>ID_объекта кол-во цена_в_рублях</code>\n"
+        "Примеры:\n"
+        "• Ресурс: <code>res_iron 5 1000</code>\n"
+        "• Крафт: <code>jcraft_job_mine_r2 1 15000</code>\n"
+        "• Машина: <code>car_low_01 1 80000</code>\n"
+        "• Дом: <code>house_c1 1 120000</code>",
         InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="hub:market_list")]]),
     )
 
@@ -1356,17 +1606,61 @@ async def cb_mkt_sell_prompt(cb: CallbackQuery, state: FSMContext) -> None:
 async def msg_mkt_sell(message: Message, state: FSMContext) -> None:
     parts = message.text.strip().split()
     if len(parts) != 3:
-        await message.answer("Формат: <code>ID_предмета кол-во цена_руб</code>", parse_mode="HTML")
+        await message.answer("Формат: <code>ID_объекта кол-во цена_руб</code>", parse_mode="HTML")
         return
+    obj_id = parts[0]
     try:
         qty = int(parts[1])
-        price = float(parts[2])
+        price = float(parts[2].replace(",", "."))
     except Exception:
         await message.answer("Проверьте числа.")
         return
-    ok, msg = await db.add_market_listing(message.from_user.id, parts[0], qty, price)
+
+    if qty <= 0 or price <= 0:
+        await message.answer("Количество и цена должны быть больше 0.")
+        return
+
+    user = await db.get_user(message.from_user.id)
+
+    # Машина
+    if obj_id in CARS:
+        cars = list(user["cars"] or [])
+        if qty != 1 or obj_id not in cars:
+            await message.answer("❌ Для продажи машины укажите кол-во <code>1</code> и убедитесь, что она есть в гараже.", parse_mode="HTML")
+            return
+        cars.remove(obj_id)
+        await db.save_user_fields(message.from_user.id, {"cars": cars})
+        ok, msg = await db.add_market_listing(message.from_user.id, obj_id, 1, price)
+        if not ok:
+            cars.append(obj_id)
+            await db.save_user_fields(message.from_user.id, {"cars": cars})
+        await state.clear()
+        await message.answer(msg, parse_mode="HTML")
+        return
+
+    # Дом
+    if obj_id in HOUSES:
+        houses = dict(user["houses"] or {})
+        have = int(houses.get(obj_id, 0))
+        if have < qty:
+            await message.answer("❌ Недостаточно домов этого типа для выставления на рынок.", parse_mode="HTML")
+            return
+        houses[obj_id] = have - qty
+        if houses[obj_id] <= 0:
+            houses.pop(obj_id, None)
+        await db.save_user_fields(message.from_user.id, {"houses": houses})
+        ok, msg = await db.add_market_listing(message.from_user.id, obj_id, qty, price)
+        if not ok:
+            houses[obj_id] = int(houses.get(obj_id, 0)) + qty
+            await db.save_user_fields(message.from_user.id, {"houses": houses})
+        await state.clear()
+        await message.answer(msg, parse_mode="HTML")
+        return
+
+    # Ресурс или крафт-предмет из инвентаря
+    ok, msg = await db.add_market_listing(message.from_user.id, obj_id, qty, price)
     await state.clear()
-    await message.answer(msg)
+    await message.answer(msg, parse_mode="HTML")
 
 
 @dp.callback_query(F.data == "hub:buyer")
@@ -1413,7 +1707,8 @@ async def cb_hub_rentals(cb: CallbackQuery) -> None:
         open_list = await cur.fetchall()
     lines = [
         "⏳ <b>Аренда крафт-предметов</b>",
-        "━━━━━━━━━━━━━━━━━━━━\n",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "В аренду сдаются и берутся <b>только крафт-предметы</b>.\n",
     ]
     rows: List[List[InlineKeyboardButton]] = []
     if not open_list:
@@ -1422,7 +1717,7 @@ async def cb_hub_rentals(cb: CallbackQuery) -> None:
         total = float(r["price_per_hour_rub"]) * int(r["duration_hours"])
         lines.append(f"• <b>#{r['rental_id']}</b> — {r['item_name']} · <b>{r['price_per_hour_rub']:,.0f} ₽/ч</b> × {r['duration_hours']} ч. (итого <b>{total:,.0f} ₽</b>)")
         rows.append([InlineKeyboardButton(text=f"⏳ Арендовать #{r['rental_id']} ({total:,.0f} ₽)", callback_data=f"rent:take:{r['rental_id']}")])
-    rows.append([InlineKeyboardButton(text="📤 Сдать свой крафт в аренду", callback_data="rent:create_prompt")])
+    rows.append([InlineKeyboardButton(text="📤 Сдать крафт-предмет в аренду", callback_data="rent:create_prompt")])
     rows.append([InlineKeyboardButton(text="⬅️ Назад в Рынок и аренду", callback_data="hub:root")])
     await send_fast(cb, "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows))
 
@@ -1439,7 +1734,9 @@ async def cb_rent_create_prompt(cb: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(GameStates.rental_create_input)
     await send_fast(
         cb,
-        "Введите через пробел:\n<code>ID_крафт_предмета цена_за_час часы</code>\nПример: <code>jcraft_job_mine_r2 500 3</code>",
+        "Введите через пробел (<b>только ID крафт-предмета</b>):\n"
+        "<code>ID_крафт_предмета цена_за_час часы</code>\n"
+        "Пример: <code>jcraft_job_mine_r2 500 3</code>",
         InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="hub:rentals")]]),
     )
 
@@ -1450,15 +1747,19 @@ async def msg_rent_create(message: Message, state: FSMContext) -> None:
     if len(parts) != 3:
         await message.answer("Формат: <code>ID_крафт_предмета цена_за_час часы</code>", parse_mode="HTML")
         return
+    item_id = parts[0]
+    if not is_craft_item_id(item_id):
+        await message.answer("❌ В аренду можно сдавать <b>только крафт-предметы</b> (дома, машины и обычные ресурсы запрещены).", parse_mode="HTML")
+        return
     try:
-        pph = float(parts[1])
+        pph = float(parts[1].replace(",", "."))
         hrs = int(parts[2])
     except Exception:
         await message.answer("Проверьте числа.")
         return
-    ok, msg = await db.create_rental(message.from_user.id, parts[0], pph, hrs)
+    ok, msg = await db.create_rental(message.from_user.id, item_id, pph, hrs)
     await state.clear()
-    await message.answer(msg)
+    await message.answer(msg, parse_mode="HTML")
 
 
 # ================= БИЗНЕСЫ + УЛУЧШЕНИЕ БИЗНЕСОВ =================
@@ -1694,7 +1995,7 @@ async def cb_biz_owned(cb: CallbackQuery) -> None:
     )
 
 
-# ================= АУКЦИОН =================
+# ================= АУКЦИОН (ЛИМИТ-БИЗНЕСЫ + КРАФТ-ПРЕДМЕТЫ) =================
 
 async def _push_auction_notifications(bot: Bot, notes: List[Dict[str, object]]) -> None:
     for n in notes:
@@ -1716,10 +2017,10 @@ async def build_auction_text_and_kb() -> tuple[str, InlineKeyboardMarkup, List[D
         lots = await cur.fetchall()
 
     lines = [
-        "🏛 <b>Аукцион лимитированных бизнесов</b>",
+        "🏛 <b>Аукцион (лимит-бизнесы и крафт-предметы)</b>",
         "━━━━━━━━━━━━━━━━━━━━",
-        "• При выставлении бизнес стартует через <b>24 часа</b> (окно ставок <b>30 минут</b>)",
-        "• Если за 30 минут никто не поставил минимальную ставку — бизнес возвращается владельцу и его можно выставить снова сразу",
+        "• Старт через <b>24 часа</b>, окно приёма ставок — <b>30 минут</b>",
+        "• Если за 30 минут никто не поставил минимальную ставку — лот возвращается владельцу и его можно сразу выставить снова",
         "• При ставке включается таймер <b>2 минуты</b> на перебив",
         f"• Валюты: <b>₽</b> и <b>$</b> (курс <b>1 $ = {RUB_PER_USD:,.0f} ₽</b>)\n",
     ]
@@ -1740,13 +2041,14 @@ async def build_auction_text_and_kb() -> tuple[str, InlineKeyboardMarkup, List[D
             rem = format_duration(AUCTION_OUTBID_WINDOW_SEC - (now - float(a["last_bid_at"] or now)))
             status_str = f"🔥 Перебив: <b>{rem}</b>"
 
+        lot_title = a["biz_name"] if "biz_name" in a.keys() else a["item_name"]
         lines.append(
-            f"#{a['auction_id']} | <b>{a['biz_name']}</b> · мин. <b>{min_p:,.0f} {curr_sym}</b> · текущая <b>{cur_p:,.0f} {curr_sym}</b> | {status_str}"
+            f"#{a['auction_id']} | <b>{lot_title}</b> · мин. <b>{min_p:,.0f} {curr_sym}</b> · текущая <b>{cur_p:,.0f} {curr_sym}</b> | {status_str}"
         )
 
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="💸 Сделать ставку", callback_data="auc:bid_prompt")],
-        [InlineKeyboardButton(text="📤 Выставить бизнес", callback_data="auc:create_prompt")],
+        [InlineKeyboardButton(text="📤 Выставить лимит-бизнес или крафт", callback_data="auc:create_prompt")],
         [InlineKeyboardButton(text="🔄 Обновить список лотов", callback_data="auc:open_menu")],
         [InlineKeyboardButton(text="🏠 В главное меню", callback_data="jobs:close")],
     ])
@@ -1834,7 +2136,10 @@ async def cb_auc_create_prompt(cb: CallbackQuery, state: FSMContext) -> None:
     await state.set_state(GameStates.auction_create_input)
     await send_fast(
         cb,
-        "Введите: <code>ID_лимит_бизнеса RUB|USD минимальная_ставка</code>\nПример: <code>biz_casino RUB 1500000</code>",
+        "Введите: <code>ID_бизнеса_или_крафта RUB|USD минимальная_ставка</code>\n"
+        "Примеры:\n"
+        "• Бизнес: <code>biz_casino RUB 1500000</code>\n"
+        "• Крафт-предмет: <code>jcraft_job_mine_r3 USD 50</code>",
         InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ К аукциону", callback_data="auc:open_menu")]]),
     )
 
@@ -1843,14 +2148,64 @@ async def cb_auc_create_prompt(cb: CallbackQuery, state: FSMContext) -> None:
 async def msg_auc_create(message: Message, state: FSMContext) -> None:
     parts = message.text.strip().split()
     if len(parts) != 3:
-        await message.answer("Формат: <code>ID_лимит_бизнеса RUB|USD минимальная_ставка</code>", parse_mode="HTML")
+        await message.answer("Формат: <code>ID_бизнеса_или_крафта RUB|USD минимальная_ставка</code>", parse_mode="HTML")
+        return
+    obj_id = parts[0]
+    curr = parts[1].upper()
+    if curr not in ("RUB", "USD"):
+        await message.answer("Валюта должна быть RUB или USD.")
         return
     try:
         min_p = float(parts[2].replace(",", "."))
     except Exception:
         await message.answer("Минимальная ставка должна быть числом.")
         return
-    ok, msg = await db.create_limited_business_auction(message.from_user.id, parts[0], parts[1], min_p)
+    if min_p <= 0:
+        await message.answer("Минимальная ставка должна быть больше 0.")
+        return
+
+    if is_craft_item_id(obj_id):
+        user = await db.get_user(message.from_user.id)
+        inv = dict(user["inventory"] or {})
+        if int(inv.get(obj_id, 0)) < 1:
+            await message.answer("❌ У вас нет этого крафт-предмета в инвентаре.", parse_mode="HTML")
+            return
+        if hasattr(db, "create_craft_item_auction"):
+            ok, msg = await db.create_craft_item_auction(message.from_user.id, obj_id, curr, min_p)
+        else:
+            inv[obj_id] = int(inv[obj_id]) - 1
+            if inv[obj_id] <= 0:
+                inv.pop(obj_id, None)
+            now = time.time()
+            cat_name = get_all_items_catalog().get(obj_id, {}).get("name", obj_id)
+            async with aiosqlite.connect(db.db_path) as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO auctions (
+                        seller_id, item_id, biz_name, currency, start_price, min_price,
+                        current_bid, highest_bidder_id, status, created_at, bidding_starts_at, bidding_ends_at, last_bid_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 'waiting_24h', ?, ?, ?, 0)
+                    """,
+                    (
+                        message.from_user.id,
+                        obj_id,
+                        cat_name,
+                        curr,
+                        min_p,
+                        min_p,
+                        now,
+                        now + 86400,
+                        now + 86400 + 1800,
+                    ),
+                )
+                await conn.commit()
+            await db.save_user_fields(message.from_user.id, {"inventory": inv})
+            ok, msg = True, f"🏛 Крафт-предмет «<b>{cat_name}</b>» выставлен на аукцион! Старт через <b>24 часа</b>."
+        await state.clear()
+        await message.answer(msg, parse_mode="HTML")
+        return
+
+    ok, msg = await db.create_limited_business_auction(message.from_user.id, obj_id, curr, min_p)
     await state.clear()
     await message.answer(msg, parse_mode="HTML")
 
@@ -1990,14 +2345,14 @@ def _build_guide_pages() -> List[str]:
         for bid in STOREFRONT_BIZ_IDS
     ]
     p4 = (
-        "📖 <b>Гайд (стр. 4/4) — Обычные бизнесы, Аукцион, Казино и Рынок</b>\n"
+        "📖 <b>Гайд (стр. 4/4) — Кейсы, Бизнесы, Аукцион и Рынок</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        "🏢 <b>Обычные бизнесы (покупка напрямую):</b>\n"
+        "📦 <b>Кейсы (авто и дома):</b> обычные за ₽ (60/35/5%), люксовые за $ (90/10%).\n\n"
+        "🏢 <b>Обычные бизнесы:</b>\n"
         + "\n".join(store_lines) + "\n\n"
         "⬆️ <b>Улучшение бизнесов:</b> 1–5 ур., шансы 80/60/40/20%, +15% к выхлопу/казне и +10 рейтинга за уровень выше 1-го.\n\n"
-        "🏛 <b>Аукцион:</b> стартовые лимит-бизнесы стоят на аукционе с минимальной ставкой (Банк — 800 000 ₽, Казино — 1 500 000 ₽ и др.). При выставлении владелец задаёт минимальную ставку; старт через <b>24 часа</b>, окно приёма ставок — <b>30 минут</b>. Если за 30 минут никто не поставил минимальную ставку — бизнес возвращается владельцу и его можно сразу выставить снова. После ставки включается таймер <b>2 минуты</b> на перебив.\n\n"
-        "🎰 <b>Казино:</b> Блэкджек (ставки 10/30/50%, 2 карты, у дилера открыта 1 карта, 21 = победа) и Кости онлайн (до 5 живых игроков, досрочный старт).\n\n"
-        "💲 <b>Магазин за $ и Рынок:</b> Шаурма «Бомба» (5$), Стейк Прайм (8$), Эликсир бодрости (15$), Набор мастера (25$), Профи-комплект (60$)."
+        "🏛 <b>Аукцион (лимит-бизнесы и крафт):</b> старт через <b>24 часа</b>, окно ставок — <b>30 минут</b>, таймер перебива — <b>2 минуты</b>.\n\n"
+        "🏪 <b>Рынок и аренда:</b> на рынке — дома, машины, ресурсы и крафт; в аренде — только крафт-предметы."
     )
 
     return [p1, p2, p3, p4]
