@@ -14,7 +14,7 @@ STARS_PER_USD = 50.0
 USD_PER_STAR = 0.02
 
 MAX_LEVEL = 20
-MONTH_PASS_PRICE_USD = 15.0
+MONTH_PASS_PRICE_USD = 1000.0
 MONTH_PASS_DURATION_SEC = 30 * 24 * 3600
 
 AUCTION_WAIT_SEC = 24 * 3600
@@ -22,6 +22,8 @@ AUCTION_BIDDING_SEC = 30 * 60
 AUCTION_OUTBID_WINDOW_SEC = 2 * 60
 
 CRAFT_NOTHING_CHANCE_PCT = 15.0
+CRAFT_PASS_NOTHING_CHANCE_PCT = 5.0
+MYTHIC_DROP_CHANCE_PCT = 0.01
 
 RARITIES_ORDER: List[str] = [
     "Обычный",
@@ -31,20 +33,18 @@ RARITIES_ORDER: List[str] = [
     "Мифический",
 ]
 
-RARITY_BASE_WEIGHTS: Dict[str, float] = {
-    "Обычный": 45.0,
-    "Редкий": 25.0,
-    "Эпический": 10.0,
-    "Легендарный": 4.0,
-    "Мифический": 1.0,
+RARITY_NON_MYTHIC_BASE_WEIGHTS: Dict[str, float] = {
+    "Обычный": 55.0,
+    "Редкий": 28.0,
+    "Эпический": 12.0,
+    "Легендарный": 5.0,
 }
 
-RARITY_PASS_WEIGHT_DELTA: Dict[str, float] = {
-    "Обычный": -8.0,
-    "Редкий": 2.0,
-    "Эпический": 3.0,
-    "Легендарный": 2.0,
-    "Мифический": 1.0,
+RARITY_NON_MYTHIC_PASS_WEIGHTS: Dict[str, float] = {
+    "Обычный": 40.0,
+    "Редкий": 33.0,
+    "Эпический": 18.0,
+    "Легендарный": 9.0,
 }
 
 RARITY_EFFECTS: Dict[str, dict] = {
@@ -55,49 +55,52 @@ RARITY_EFFECTS: Dict[str, dict] = {
     "Мифический": {"work_mult": 1.65, "rating": 150},
 }
 
+# Плавная кривая XP до 20 уровня (~1 месяц активной игры)
 LEVEL_XP_THRESHOLDS: Dict[int, int] = {
     1: 0,
-    2: 120,
-    3: 300,
-    4: 550,
-    5: 900,
-    6: 1350,
+    2: 100,
+    3: 260,
+    4: 500,
+    5: 850,
+    6: 1300,
     7: 1900,
-    8: 2600,
-    9: 3400,
-    10: 4400,
-    11: 5600,
-    12: 7000,
-    13: 8600,
-    14: 10500,
-    15: 12800,
-    16: 15500,
-    17: 18600,
-    18: 22200,
-    19: 26400,
-    20: 31200,
+    8: 2650,
+    9: 3600,
+    10: 4800,
+    11: 6300,
+    12: 8100,
+    13: 10300,
+    14: 13000,
+    15: 16200,
+    16: 20000,
+    17: 24500,
+    18: 29800,
+    19: 36000,
+    20: 43500,
 }
 
 LEVEL_BONUSES: Dict[int, dict] = {
     1: {"desc": "Старт игры, доступ к Шахте и базовым механикам."},
-    2: {"desc": "Открывается Завод и +2% к базовому доходу на работах."},
-    5: {"desc": "Открывается Ферма и +5% к базовому доходу на работах."},
-    10: {"desc": "Бонус +10% к зарплатам и +20 к лимиту выносливости."},
-    15: {"desc": "Бонус +15% к зарплатам и ускоренное восстановление энергии."},
-    20: {"desc": "Максимальный уровень: +25% к зарплатам и почётный статус."},
+    2: {"desc": "Открывается Завод; +1.5% оплаты за каждый уровень и рост лимита энергии."},
+    4: {"desc": "Открывается Ферма; +5 к лимиту выносливости каждые 2 уровня."},
+    8: {"desc": "Открывается основная работа «Строитель»."},
+    10: {"desc": "Открывается «Дальнобойщик» + дополнительный бонус выносливости."},
+    14: {"desc": "Открывается работа «Инкассатор»."},
+    16: {"desc": "Открывается работа «Автомеханик»."},
+    18: {"desc": "Открывается работа «Дилер»."},
+    20: {"desc": "Максимальный 20-й уровень: открыт «Хакер» и максимальный бонус уровня (+28.5% ЗП, +50 к лимиту энергии)."},
 }
 
 RESOURCES: Dict[str, dict] = {
     "res_iron": {"id": "res_iron", "name": "Железная руда", "sell_rub": 250.0},
     "res_copper": {"id": "res_copper", "name": "Медный слиток", "sell_rub": 400.0},
-    "res_wood": {"id": "res_wood", "name": "Отборная древесина", "sell_rub": 300.0},
     "res_grain": {"id": "res_grain", "name": "Золотое зерно", "sell_rub": 350.0},
-    "res_circuit": {"id": "res_circuit", "name": "Микросхема", "sell_rub": 900.0},
 }
 
 JOB_CRAFT_COST: Dict[str, int] = {
     "res_iron": 2,
     "res_copper": 1,
+    "res_grain": 1,
 }
 
 CRAFTABLE_JOBS: Dict[str, str] = {
@@ -196,25 +199,52 @@ def make_job_craft_id(job_id: str, rarity: str) -> str:
     return f"jcraft_{job_id}_r{idx}"
 
 
-SHOP_CRAFT_ITEMS: Dict[str, dict] = {
-    "scraft_master_kit": {
-        "id": "scraft_master_kit",
-        "name": "Набор мастера",
-        "emoji": "🧰",
-        "shop_usd": 25.0,
-    },
-    "scraft_pro_kit": {
-        "id": "scraft_pro_kit",
-        "name": "Профи-комплект",
-        "emoji": "⚙️",
-        "shop_usd": 60.0,
-    },
-}
+MYTHIC_SHOP_PRICE_USD = 150.0
+
+
+def _build_shop_craft_items() -> Dict[str, dict]:
+    items: Dict[str, dict] = {}
+    for jid, jtitle in CRAFTABLE_JOBS.items():
+        mid = make_job_craft_id(jid, "Мифический")
+        mname = JOB_CRAFT_NAMES[jid]["Мифический"]
+        items[mid] = {
+            "id": mid,
+            "job_id": jid,
+            "job_title": jtitle,
+            "name": mname,
+            "emoji": JOB_EMOJI.get(jid, "✨"),
+            "shop_usd": MYTHIC_SHOP_PRICE_USD,
+        }
+    return items
+
+
+SHOP_CRAFT_ITEMS: Dict[str, dict] = _build_shop_craft_items()
 
 FOOD_ITEMS: Dict[str, dict] = {
-    "food_shawarma": {"id": "food_shawarma", "name": "Шаурма «Бомба»", "emoji": "🌯", "energy": 25, "price_usd": 5.0},
-    "food_steak": {"id": "food_steak", "name": "Стейк Прайм", "emoji": "🥩", "energy": 45, "price_usd": 8.0},
-    "food_elixir": {"id": "food_elixir", "name": "Эликсир бодрости", "emoji": "🧪", "energy": 90, "price_usd": 15.0},
+    "food_shawarma": {
+        "id": "food_shawarma",
+        "name": "Шаурма «Бомба»",
+        "emoji": "🌯",
+        "energy": 25,
+        "full_restore": False,
+        "price_usd": 2.0,
+    },
+    "food_steak": {
+        "id": "food_steak",
+        "name": "Стейк Прайм",
+        "emoji": "🥩",
+        "energy": 45,
+        "full_restore": False,
+        "price_usd": 5.0,
+    },
+    "food_elixir": {
+        "id": "food_elixir",
+        "name": "Эликсир бодрости",
+        "emoji": "🧪",
+        "energy": 9999,
+        "full_restore": True,
+        "price_usd": 15.0,
+    },
 }
 
 JOBS: Dict[str, dict] = {
@@ -225,13 +255,14 @@ JOBS: Dict[str, dict] = {
         "emoji": "⛏️",
         "action_label": "Добыть руду",
         "req_level": 1,
-        "pay_min": 1800,
-        "pay_max": 3200,
-        "duration_sec": 3,
-        "xp_gain": 35,
+        "pay_min": 500,
+        "pay_max": 1000,
+        "duration_sec": 4,
+        "xp_gain": 30,
         "energy": 5,
-        "success_chance": 95,
+        "success_chance": 100,
         "drop_res": "res_iron",
+        "drop_chance": 10.0,
     },
     "job_factory": {
         "id": "job_factory",
@@ -240,13 +271,14 @@ JOBS: Dict[str, dict] = {
         "emoji": "🏭",
         "action_label": "Собрать деталь",
         "req_level": 2,
-        "pay_min": 3200,
-        "pay_max": 5400,
-        "duration_sec": 8,
-        "xp_gain": 65,
-        "energy": 8,
-        "success_chance": 92,
+        "pay_min": 800,
+        "pay_max": 1300,
+        "duration_sec": 5,
+        "xp_gain": 45,
+        "energy": 7,
+        "success_chance": 100,
         "drop_res": "res_copper",
+        "drop_chance": 10.0,
     },
     "job_farm": {
         "id": "job_farm",
@@ -254,14 +286,15 @@ JOBS: Dict[str, dict] = {
         "name": "Ферма",
         "emoji": "🌾",
         "action_label": "Собрать урожай",
-        "req_level": 5,
-        "pay_min": 6500,
-        "pay_max": 10500,
-        "duration_sec": 15,
-        "xp_gain": 120,
-        "energy": 12,
-        "success_chance": 90,
+        "req_level": 4,
+        "pay_min": 1200,
+        "pay_max": 2000,
+        "duration_sec": 6,
+        "xp_gain": 65,
+        "energy": 10,
+        "success_chance": 100,
         "drop_res": "res_grain",
+        "drop_chance": 10.0,
     },
     "job_builder": {
         "id": "job_builder",
@@ -269,14 +302,13 @@ JOBS: Dict[str, dict] = {
         "name": "Строитель",
         "emoji": "🧱",
         "action_label": "Возвести объект",
-        "req_level": 3,
-        "pay_min": 5500,
-        "pay_max": 9000,
+        "req_level": 8,
+        "pay_min": 2500,
+        "pay_max": 4200,
         "duration_sec": 10,
-        "xp_gain": 90,
+        "xp_gain": 110,
         "energy": 10,
-        "drop_res": "res_wood",
-        "success_chance": 90,
+        "success_chance": 88,
     },
     "job_trucker": {
         "id": "job_trucker",
@@ -284,13 +316,13 @@ JOBS: Dict[str, dict] = {
         "name": "Дальнобойщик",
         "emoji": "🚚",
         "action_label": "Доставить груз",
-        "req_level": 6,
-        "pay_min": 11000,
-        "pay_max": 17500,
-        "duration_sec": 18,
+        "req_level": 10,
+        "pay_min": 4500,
+        "pay_max": 7500,
+        "duration_sec": 14,
         "xp_gain": 150,
-        "energy": 14,
-        "success_chance": 88,
+        "energy": 13,
+        "success_chance": 85,
     },
     "job_collector": {
         "id": "job_collector",
@@ -298,13 +330,13 @@ JOBS: Dict[str, dict] = {
         "name": "Инкассатор",
         "emoji": "🛡️",
         "action_label": "Провести рейс",
-        "req_level": 8,
-        "pay_min": 16000,
-        "pay_max": 25000,
-        "duration_sec": 22,
+        "req_level": 14,
+        "pay_min": 8000,
+        "pay_max": 13000,
+        "duration_sec": 18,
         "xp_gain": 210,
         "energy": 16,
-        "success_chance": 86,
+        "success_chance": 82,
     },
     "job_mechanic": {
         "id": "job_mechanic",
@@ -312,14 +344,13 @@ JOBS: Dict[str, dict] = {
         "name": "Автомеханик",
         "emoji": "🔧",
         "action_label": "Починить авто",
-        "req_level": 10,
-        "pay_min": 22000,
-        "pay_max": 34000,
-        "duration_sec": 25,
+        "req_level": 16,
+        "pay_min": 13000,
+        "pay_max": 21000,
+        "duration_sec": 22,
         "xp_gain": 270,
         "energy": 18,
-        "drop_res": "res_circuit",
-        "success_chance": 85,
+        "success_chance": 80,
     },
     "job_dealer": {
         "id": "job_dealer",
@@ -327,13 +358,13 @@ JOBS: Dict[str, dict] = {
         "name": "Дилер",
         "emoji": "💼",
         "action_label": "Закрыть сделку",
-        "req_level": 13,
-        "pay_min": 32000,
-        "pay_max": 50000,
-        "duration_sec": 30,
-        "xp_gain": 350,
+        "req_level": 18,
+        "pay_min": 21000,
+        "pay_max": 34000,
+        "duration_sec": 26,
+        "xp_gain": 340,
         "energy": 20,
-        "success_chance": 82,
+        "success_chance": 77,
     },
     "job_hacker": {
         "id": "job_hacker",
@@ -341,13 +372,13 @@ JOBS: Dict[str, dict] = {
         "name": "Хакер",
         "emoji": "💻",
         "action_label": "Взломать узел",
-        "req_level": 16,
-        "pay_min": 48000,
-        "pay_max": 75000,
-        "duration_sec": 35,
-        "xp_gain": 460,
+        "req_level": 20,
+        "pay_min": 35000,
+        "pay_max": 55000,
+        "duration_sec": 30,
+        "xp_gain": 450,
         "energy": 24,
-        "success_chance": 78,
+        "success_chance": 74,
     },
 }
 
@@ -470,7 +501,7 @@ BUSINESSES: Dict[str, dict] = {
         "limit": 1,
         "max_per_user": 1,
         "rating": 500,
-        "income_desc": "2% с вклада, 3% со снятия и 10% в день от всех вкладов",
+        "income_desc": "комиссия с вкладов/снятий и 10% в день от всех вкладов",
     },
     "biz_casino": {
         "id": "biz_casino",
@@ -494,7 +525,7 @@ BUSINESSES: Dict[str, dict] = {
         "limit": 1,
         "max_per_user": 1,
         "rating": 480,
-        "income_desc": "получает комиссию с продаж лотов на маркете",
+        "income_desc": "получает комиссию от продажи лотов на маркете",
     },
 }
 
@@ -502,12 +533,22 @@ LIMITED_BIZ_IDS: List[str] = [bid for bid, b in BUSINESSES.items() if b.get("lim
 STOREFRONT_BIZ_IDS: List[str] = ["biz_kiosk", "biz_cafe", "biz_sto"]
 
 
+def calc_level_max_energy(level: int, has_pass: bool = False) -> int:
+    # База 100 + 5 за каждые 2 уровня (до +50 на 20 ур.) + 30 при Месячном пропуске
+    lvl_bonus = (max(1, min(MAX_LEVEL, int(level))) // 2) * 5
+    pass_bonus = 30 if has_pass else 0
+    return 100 + lvl_bonus + pass_bonus
+
+
+def calc_level_work_bonus(level: int) -> float:
+    # +1.5% к оплате за каждый уровень выше 1-го (на 20 ур. = +28.5%)
+    return max(0, min(MAX_LEVEL, int(level)) - 1) * 0.015
+
+
 def get_all_items_catalog() -> Dict[str, dict]:
     cat: Dict[str, dict] = {}
     for rid, r in RESOURCES.items():
         cat[rid] = {"id": rid, "name": r["name"], "type": "resource"}
-    for item_id, item in SHOP_CRAFT_ITEMS.items():
-        cat[item_id] = {"id": item_id, "name": item["name"], "type": "craft"}
     for jid, names in JOB_CRAFT_NAMES.items():
         for rarity, iname in names.items():
             iid = make_job_craft_id(jid, rarity)
@@ -593,11 +634,15 @@ class Database:
                         cars_json TEXT DEFAULT '[]',
                         houses_json TEXT DEFAULT '{}',
                         businesses_json TEXT DEFAULT '{}',
-                        biz_levels_json TEXT DEFAULT '{}'
+                        biz_levels_json TEXT DEFAULT '{}',
+                        rookie_energy_ts DOUBLE PRECISION DEFAULT 0.0,
+                        main_energy_ts DOUBLE PRECISION DEFAULT 0.0
                     )
                     """
                 )
                 await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS biz_levels_json TEXT DEFAULT '{}'")
+                await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS rookie_energy_ts DOUBLE PRECISION DEFAULT 0.0")
+                await conn.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS main_energy_ts DOUBLE PRECISION DEFAULT 0.0")
 
                 await conn.execute(
                     """
@@ -798,6 +843,11 @@ class Database:
         xp = max(0, int(row["xp"] or 0))
         lvl = self._recalc_level_from_xp(xp)
         pass_until = float(row["pass_until"] or 0.0)
+        has_pass = pass_until > now
+
+        expected_max = calc_level_max_energy(lvl, has_pass)
+        r_max = max(int(row["rookie_max_energy"] or 100), expected_max)
+        m_max = max(int(row["main_max_energy"] or 100), expected_max)
 
         return {
             "user_id": int(row["user_id"]),
@@ -812,14 +862,16 @@ class Database:
             "last_bank_ts": float(row["last_bank_ts"] or 0.0),
             "last_deposit_ts": float(row["last_deposit_ts"] or 0.0),
             "rookie_energy": int(row["rookie_energy"] or 0),
-            "rookie_max_energy": int(row["rookie_max_energy"] or 100),
+            "rookie_max_energy": r_max,
             "main_energy": int(row["main_energy"] or 0),
-            "main_max_energy": int(row["main_max_energy"] or 100),
+            "main_max_energy": m_max,
+            "rookie_energy_ts": float(row["rookie_energy_ts"] or now),
+            "main_energy_ts": float(row["main_energy_ts"] or now),
             "spent_energy": int(row["spent_energy"] or 0),
             "online_seconds": int(row["online_seconds"] or 0) + added_online,
             "last_seen_ts": now,
             "pass_until": pass_until,
-            "has_pass": pass_until > now,
+            "has_pass": has_pass,
             "active_job_id": str(row["active_job_id"] or ""),
             "active_job_ends_at": float(row["active_job_ends_at"] or 0.0),
             "inventory": _parse_json_dict(row["inventory_json"]),
@@ -838,8 +890,11 @@ class Database:
                 if not exists:
                     await conn.execute(
                         """
-                        INSERT INTO users (user_id, username, full_name, last_seen_ts, last_bank_ts)
-                        VALUES ($1, $2, $3, $4, $5)
+                        INSERT INTO users (
+                            user_id, username, full_name, last_seen_ts, last_bank_ts,
+                            rookie_energy_ts, main_energy_ts
+                        )
+                        VALUES ($1, $2, $3, $4, $5, $4, $4)
                         """,
                         user_id,
                         username,
@@ -886,6 +941,21 @@ class Database:
             merged.update(fields)
             new_xp = max(0, int(merged["xp"]))
             new_lvl = self._recalc_level_from_xp(new_xp)
+            has_pass = float(merged["pass_until"]) > time.time()
+
+            expected_max = calc_level_max_energy(new_lvl, has_pass)
+            r_max = max(int(merged["rookie_max_energy"]), expected_max)
+            m_max = max(int(merged["main_max_energy"]), expected_max)
+
+            # Если вырос лимит энергии от уровня/пропуска — докидываем разницу в текущую энергию
+            old_r_max = int(user["rookie_max_energy"])
+            old_m_max = int(user["main_max_energy"])
+            r_cur = int(merged["rookie_energy"])
+            m_cur = int(merged["main_energy"])
+            if r_max > old_r_max and "rookie_energy" not in fields:
+                r_cur = min(r_max, r_cur + (r_max - old_r_max))
+            if m_max > old_m_max and "main_energy" not in fields:
+                m_cur = min(m_max, m_cur + (m_max - old_m_max))
 
             async with pool.acquire() as conn:
                 await conn.execute(
@@ -913,8 +983,10 @@ class Database:
                         cars_json = $20,
                         houses_json = $21,
                         businesses_json = $22,
-                        biz_levels_json = $23
-                    WHERE user_id = $24
+                        biz_levels_json = $23,
+                        rookie_energy_ts = $24,
+                        main_energy_ts = $25
+                    WHERE user_id = $26
                     """,
                     new_lvl,
                     new_xp,
@@ -924,10 +996,10 @@ class Database:
                     float(merged["bank_rub"]),
                     float(merged["last_bank_ts"]),
                     float(merged["last_deposit_ts"]),
-                    int(merged["rookie_energy"]),
-                    int(merged["rookie_max_energy"]),
-                    int(merged["main_energy"]),
-                    int(merged["main_max_energy"]),
+                    r_cur,
+                    r_max,
+                    m_cur,
+                    m_max,
                     int(merged["spent_energy"]),
                     int(merged["online_seconds"]),
                     float(merged["last_seen_ts"]),
@@ -939,6 +1011,8 @@ class Database:
                     json.dumps(merged["houses"] or {}, ensure_ascii=False),
                     json.dumps(merged["businesses"] or {}, ensure_ascii=False),
                     json.dumps(merged["biz_levels"] or {}, ensure_ascii=False),
+                    float(merged["rookie_energy_ts"]),
+                    float(merged["main_energy_ts"]),
                     user_id,
                 )
 
@@ -1002,28 +1076,30 @@ class Database:
 
         tier = job.get("tier")
         e_cost = int(job["energy"])
-        if tier == "rookie":
-            if int(user["rookie_energy"]) < e_cost:
-                return False, "🌱 Недостаточно выносливости новичков."
-            new_r = int(user["rookie_energy"]) - e_cost
-            new_m = int(user["main_energy"])
-        else:
-            if int(user["main_energy"]) < e_cost:
-                return False, "🔥 Недостаточно выносливости основы."
-            new_r = int(user["rookie_energy"])
-            new_m = int(user["main_energy"]) - e_cost
+        updates: Dict[str, object] = {
+            "spent_energy": int(user["spent_energy"]) + e_cost,
+            "active_job_id": job_id,
+            "active_job_ends_at": now + float(job["duration_sec"]),
+        }
 
-        dur = float(job["duration_sec"])
-        await self.save_user_fields(
-            user_id,
-            {
-                "rookie_energy": new_r,
-                "main_energy": new_m,
-                "spent_energy": int(user["spent_energy"]) + e_cost,
-                "active_job_id": job_id,
-                "active_job_ends_at": now + dur,
-            },
-        )
+        if tier == "rookie":
+            cur_r = int(user["rookie_energy"])
+            max_r = int(user["rookie_max_energy"])
+            if cur_r < e_cost:
+                return False, "🌱 Недостаточно выносливости новичков."
+            if cur_r >= max_r:
+                updates["rookie_energy_ts"] = now
+            updates["rookie_energy"] = cur_r - e_cost
+        else:
+            cur_m = int(user["main_energy"])
+            max_m = int(user["main_max_energy"])
+            if cur_m < e_cost:
+                return False, "🔥 Недостаточно выносливости основы."
+            if cur_m >= max_m:
+                updates["main_energy_ts"] = now
+            updates["main_energy"] = cur_m - e_cost
+
+        await self.save_user_fields(user_id, updates)
         return True, "OK"
 
     async def complete_job_process(self, user_id: int, job_id: str) -> Tuple[bool, str]:
@@ -1034,7 +1110,9 @@ class Database:
 
         await self.save_user_fields(user_id, {"active_job_id": "", "active_job_ends_at": 0.0})
 
-        if random.uniform(0.0, 100.0) > float(job.get("success_chance", 100)):
+        # Новичковые работы без риска (100% успех), основные — с шансом провала
+        success_chance = 100.0 if job.get("tier") == "rookie" else float(job.get("success_chance", 100))
+        if success_chance < 100.0 and random.uniform(0.0, 100.0) > success_chance:
             return True, f"💥 Смена на «<b>{job['name']}</b>» прошла неудачно — оплата не начислена."
 
         base_pay = random.uniform(float(job["pay_min"]), float(job["pay_max"]))
@@ -1051,26 +1129,23 @@ class Database:
                 mult += (float(HOUSES[hid].get("work_bonus_pct", 0)) / 100.0) * int(cnt)
 
         lvl = int(user["level"])
-        if lvl >= 20:
-            mult += 0.25
-        elif lvl >= 15:
-            mult += 0.15
-        elif lvl >= 10:
-            mult += 0.10
-        elif lvl >= 5:
-            mult += 0.05
-        elif lvl >= 2:
-            mult += 0.02
+        mult += calc_level_work_bonus(lvl)
+
+        if user.get("has_pass"):
+            mult += 0.30
 
         final_pay = round(base_pay * mult, 2)
-        xp_gain = int(job["xp_gain"])
+        base_xp = int(job["xp_gain"])
+        xp_gain = int(round(base_xp * 1.25)) if user.get("has_pass") else base_xp
         new_xp = int(user["xp"]) + xp_gain
 
         drop_line = ""
         drop_res = job.get("drop_res")
-        if drop_res and drop_res in RESOURCES:
-            inv[drop_res] = int(inv.get(drop_res, 0)) + 1
-            drop_line = f"\n📦 Добыт ресурс: <b>{RESOURCES[drop_res]['name']}</b> x1"
+        drop_chance = float(job.get("drop_chance", 0.0))
+        if drop_res and drop_res in RESOURCES and drop_chance > 0:
+            if random.uniform(0.0, 100.0) < drop_chance:
+                inv[drop_res] = int(inv.get(drop_res, 0)) + 1
+                drop_line = f"\n📦 Добыт ресурс: <b>{RESOURCES[drop_res]['name']}</b> x1"
 
         await self.save_user_fields(
             user_id,
@@ -1401,7 +1476,8 @@ class Database:
                     await self.save_user_fields(buyer_id, {"rub": round(float(buyer["rub"]) - price, 2), "inventory": inv})
 
                 seller = await self.get_user(seller_id) if seller_id > 0 else None
-                comm = 0.02 if (seller and seller.get("has_pass")) else 0.05
+                # С Месячным пропуском комиссия продавца снижается до 1% (без пропуска — 5%)
+                comm = 0.01 if (seller and seller.get("has_pass")) else 0.05
                 fee_rub = round(price * comm, 2)
                 payout = round(price - fee_rub, 2)
 
@@ -1419,7 +1495,7 @@ class Database:
     def _is_craft_item(self, item_id: str) -> bool:
         if item_id.startswith("jcraft_") or item_id in SHOP_CRAFT_ITEMS:
             return True
-        for jid, names in JOB_CRAFT_NAMES.items():
+        for jid in JOB_CRAFT_NAMES:
             for r in RARITIES_ORDER:
                 if make_job_craft_id(jid, r) == item_id:
                     return True
@@ -1752,7 +1828,6 @@ class Database:
                         if int(biz_map.get(item_id, 0)) < 1:
                             biz_map[item_id] = 1
                         else:
-                            # На случай если у победителя уже есть лимит-бизнес, возвращаем ставку
                             await self.save_user_fields(winner_id, {bal_field: round(float(winner[bal_field]) + final_bid, 2)})
                             return
                     else:
