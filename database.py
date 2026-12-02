@@ -54,6 +54,8 @@ LEVEL_BONUSES: Dict[int, Dict[str, Any]] = {
     18: {"title": "Бонус ур. 18", "pay_bonus_pct": 24, "xp_bonus_pct": 20, "desc": "+24% к зарплате на работах и +20% к опыту"},
 }
 
+CRAFT_NOTHING_CHANCE_PCT = 10.0
+
 RARITIES_ORDER: List[str] = [
     "Обычный",
     "Редкий",
@@ -62,20 +64,22 @@ RARITIES_ORDER: List[str] = [
     "Мифический",
 ]
 
+# Проценты от общего числа крафтов (сумма редкостей = 90%, ещё 10% — «Ничего не выпало»)
 RARITY_BASE_WEIGHTS: Dict[str, float] = {
-    "Обычный": 42.0,
-    "Редкий": 27.0,
-    "Эпический": 17.0,
-    "Легендарный": 9.5,
-    "Мифический": 4.5,
+    "Обычный": 60.0,
+    "Редкий": 22.999,
+    "Эпический": 6.0,
+    "Легендарный": 1.0,
+    "Мифический": 0.001,
 }
 
+# При активном пропуске шансы редких+ слегка поднимаются за счёт «Обычного»
 RARITY_PASS_WEIGHT_DELTA: Dict[str, float] = {
-    "Обычный": -12.0,
-    "Редкий": 2.0,
-    "Эпический": 4.0,
-    "Легендарный": 3.5,
-    "Мифический": 2.5,
+    "Обычный": -5.0,
+    "Редкий": 2.5,
+    "Эпический": 1.5,
+    "Легендарный": 0.995,
+    "Мифический": 0.005,
 }
 
 RARITY_EFFECTS: Dict[str, Dict[str, Any]] = {
@@ -100,7 +104,11 @@ RESOURCES: Dict[str, Dict[str, Any]] = {
     "res_parts": {"id": "res_parts", "name": "Заводские детали", "sell_rub": 450},
 }
 
+# Крафт-предметы доступны для всех работ, включая Шахту, Завод, Ферму и основные работы
 CRAFTABLE_JOBS: Dict[str, str] = {
+    "job_mine": "Шахта",
+    "job_factory": "Завод",
+    "job_farm": "Ферма",
     "job_builder": "Строитель",
     "job_trucker": "Дальнобойщик",
     "job_collector": "Инкассатор",
@@ -122,6 +130,27 @@ JOB_EMOJI: Dict[str, str] = {
 }
 
 JOB_CRAFT_NAMES: Dict[str, Dict[str, str]] = {
+    "job_mine": {
+        "Обычный": "Железная кирка шахтёра",
+        "Редкий": "Усиленный отбойный молоток",
+        "Эпический": "Вибро-бур глубокого залегания",
+        "Легендарный": "Плазменный резак породы",
+        "Мифический": "Сердце недр «Титан»",
+    },
+    "job_factory": {
+        "Обычный": "Слесарный набор цеха",
+        "Редкий": "Точный фрезерный модуль",
+        "Эпический": "Автоматический конвейер-манипулятор",
+        "Легендарный": "Лазерный станок «Аврора»",
+        "Мифический": "Сверхпроводящий заводской узел",
+    },
+    "job_farm": {
+        "Обычный": "Кованая тяпка и лейка",
+        "Редкий": "Мотокультиватор «Урожай»",
+        "Эпический": "Авто-полив и удобрение «Био+»",
+        "Легендарный": "Комбайн «Золотой колос»",
+        "Мифический": "Эликсир плодородия «Эдем»",
+    },
     "job_builder": {
         "Обычный": "Строительная каска и мастерок",
         "Редкий": "Лазерный уровень и перфоратор",
@@ -187,7 +216,6 @@ def parse_job_craft_id(item_id: str) -> Optional[Tuple[str, str]]:
     return job_id, RARITIES_ORDER[r_num - 1]
 
 
-# Крафт-инструменты за доллары ($)
 SHOP_CRAFT_ITEMS: Dict[str, Dict[str, Any]] = {
     "cr_dollar_1": {
         "id": "cr_dollar_1",
@@ -211,7 +239,6 @@ SHOP_CRAFT_ITEMS: Dict[str, Dict[str, Any]] = {
     },
 }
 
-# Еда за доллары ($) с указанными ценами: Шаурма = 5$, Стейк = 8$, Эликсир бодрости = 15$
 FOOD_ITEMS: Dict[str, Dict[str, Any]] = {
     "food_1": {"id": "food_1", "name": "Шаурма «Бомба»", "emoji": "🌯", "energy": 25, "price_usd": 5, "price_rub": 2000},
     "food_2": {"id": "food_2", "name": "Стейк Прайм", "emoji": "🥩", "energy": 60, "price_usd": 8, "price_rub": 4500},
@@ -414,6 +441,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "source_type": "job",
         "linked_job": "job_builder",
         "cut_pct": 10.0,
+        "income_desc": "10% от успешных выплат на работе «Строитель»",
     },
     "biz_work_trucker": {
         "id": "biz_work_trucker",
@@ -427,6 +455,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "source_type": "job",
         "linked_job": "job_trucker",
         "cut_pct": 9.0,
+        "income_desc": "9% от успешных выплат на работе «Дальнобойщик»",
     },
     "biz_work_collector": {
         "id": "biz_work_collector",
@@ -440,6 +469,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "source_type": "job",
         "linked_job": "job_collector",
         "cut_pct": 8.0,
+        "income_desc": "8% от успешных выплат на работе «Инкассатор»",
     },
     "biz_work_mechanic": {
         "id": "biz_work_mechanic",
@@ -453,6 +483,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "source_type": "job",
         "linked_job": "job_mechanic",
         "cut_pct": 9.5,
+        "income_desc": "9.5% от успешных выплат на работе «Автомеханик»",
     },
     "biz_work_dealer": {
         "id": "biz_work_dealer",
@@ -466,6 +497,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "source_type": "job",
         "linked_job": "job_dealer",
         "cut_pct": 7.5,
+        "income_desc": "7.5% от успешных выплат на работе «Дилер»",
     },
     "biz_work_hacker": {
         "id": "biz_work_hacker",
@@ -479,6 +511,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "source_type": "job",
         "linked_job": "job_hacker",
         "cut_pct": 7.0,
+        "income_desc": "7% от успешных выплат на работе «Хакер»",
     },
     "biz_casino": {
         "id": "biz_casino",
@@ -492,6 +525,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "source_type": "casino",
         "linked_job": None,
         "cut_pct": 6.0,
+        "income_desc": "6% от каждой ставки в Блэкджеке и Костях онлайн",
     },
     "biz_market": {
         "id": "biz_market",
@@ -505,6 +539,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "source_type": "market",
         "linked_job": None,
         "cut_pct": 5.0,
+        "income_desc": "5% от суммы каждой покупки на рынке игроков",
     },
     "biz_bank": {
         "id": "biz_bank",
@@ -518,6 +553,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "source_type": "bank",
         "linked_job": None,
         "cut_pct": 4.0,
+        "income_desc": "4% от суммы каждого пополнения вклада игроками",
     },
 }
 
