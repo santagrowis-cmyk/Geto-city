@@ -2,7 +2,7 @@ import asyncio
 import os
 import random
 import time
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
@@ -35,11 +35,13 @@ from database import (
     get_all_items_catalog,
 )
 
-BOT_TOKEN = os.getenv("BOT_TOKEN", "YOUR_BOT_TOKEN_HERE")
-ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip().isdigit()}
-# Если нужно указать ID админа прямо в коде, добавь сюда: ADMIN_IDS.add(123456789)
+BOT_TOKEN = os.getenv("BOT_TOKEN", "9178367096:AAGj8gg1FK6V8ImDEg-I8rNv_im89PyteQo")
+ADMIN_IDS = {8850597544} | {
+    int(x) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip().isdigit()
+}
 
 db = Database()
+dp = Dispatcher()
 
 
 class GameStates(StatesGroup):
@@ -49,7 +51,7 @@ class GameStates(StatesGroup):
     rental_create_input = State()     # формат: item_id price_per_hour hours
     auction_create_input = State()    # формат: biz_id RUB|USD start_price [hours]
     auction_bid_input = State()       # формат: auction_id bid_amount
-    admin_give_self = State()         # формат: mode target_id amount_or_item_id qty
+    admin_give_self = State()         # формат: mode amount_or_item_id qty
     admin_give_other = State()        # формат: user_id mode amount_or_item_id qty
 
 
@@ -112,7 +114,12 @@ def build_profile_text_and_kb(user: dict) -> tuple[str, InlineKeyboardMarkup]:
         if user["has_pass"]
         else "не активен"
     )
-    inv_lines = [f"• {get_all_items_catalog()[k]['name']} [<code>{k}</code>]: x{v}" for k, v in user["inventory"].items() if v > 0 and k in get_all_items_catalog()]
+    catalog = get_all_items_catalog()
+    inv_lines = [
+        f"• {catalog[k]['name']} [<code>{k}</code>]: x{v}"
+        for k, v in user["inventory"].items()
+        if v > 0 and k in catalog
+    ]
     inv_block = "\n".join(inv_lines[:12]) if inv_lines else "Пусто"
 
     text = (
@@ -147,7 +154,7 @@ def build_profile_text_and_kb(user: dict) -> tuple[str, InlineKeyboardMarkup]:
 async def cmd_start(message: Message, state: FSMContext) -> None:
     await state.clear()
     u = message.from_user
-    user = await db.ensure_user(u.id, u.username or "", u.full_name or "Игрок")
+    await db.ensure_user(u.id, u.username or "", u.full_name or "Игрок")
     await db.accrue_bank_interest(u.id)
     user = await db.get_user(u.id)
     text, kb = build_profile_text_and_kb(user)
@@ -371,7 +378,6 @@ async def cb_work_run(cb: CallbackQuery) -> None:
             float(job["pay_rub"]) * item_work_mult * rent_work_mult * house_work_mult * pass_pay_mult,
             2,
         )
-        # Небольшой бонусный ресурс за работу
         res_drop = random.choice(list(RESOURCES.keys()))
         inv = user["inventory"]
         inv[res_drop] = int(inv.get(res_drop, 0)) + 1
@@ -391,7 +397,6 @@ async def cb_work_run(cb: CallbackQuery) -> None:
             f"⏳ Кулдаун: <b>{format_duration(final_cd)}</b>"
         )
     else:
-        # Неудачная попытка получить основную зарплату -> КД всё равно активируется!
         await db.save_user_fields(cb.from_user.id, {
             "energy": new_energy,
             "spent_energy": new_spent,
@@ -471,7 +476,6 @@ async def cb_craft_do(cb: CallbackQuery) -> None:
             )
             return
 
-    # Списываем ресурсы независимо от исхода крафта
     for res_id, req_qty in recipe["materials"].items():
         inv[res_id] = int(inv.get(res_id, 0)) - int(req_qty)
         if inv[res_id] <= 0:
