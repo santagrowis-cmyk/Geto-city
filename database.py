@@ -176,7 +176,6 @@ FOOD_ITEMS: Dict[str, Dict[str, Any]] = {
     "food_3": {"id": "food_3", "name": "Эликсир бодрости", "energy": 100, "price_usd": 35, "price_rub": 7000},
 }
 
-# Все 9 работ: 3 для новичков (rookie) и 6 основных (main)
 JOBS: Dict[str, Dict[str, Any]] = {
     "job_mine": {
         "id": "job_mine",
@@ -270,19 +269,16 @@ JOBS: Dict[str, Dict[str, Any]] = {
     },
 }
 
-# Лимитированные бизнесы:
-# - 6 под основные работы (прибыль в казну = % от заработка игроков на этой работе)
-# - Казино (% от ставок игроков в казино)
-# - Маркет (% от покупок/сделок игроков на рынке)
-# - Банк (% от пополнений вклада игроками)
-# Плюс обычные нелимитированные бизнесы.
+# Лимитированные бизнесы: строгий лимит на сервер + максимум 1 шт. на игрока.
+# Прибыль идёт в казну (% от действий/заработка других игроков), у игрока ничего не списывается.
 BUSINESSES: Dict[str, Dict[str, Any]] = {
     "biz_work_builder": {
         "id": "biz_work_builder",
         "name": "Строительная корпорация",
         "price_rub": 220000,
         "limited": True,
-        "limit": 20,
+        "limit": 5,
+        "max_per_user": 1,
         "source_type": "job",
         "linked_job": "job_builder",
         "cut_pct": 10.0,
@@ -292,7 +288,8 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "name": "Транспортно-логистический холдинг",
         "price_rub": 280000,
         "limited": True,
-        "limit": 20,
+        "limit": 5,
+        "max_per_user": 1,
         "source_type": "job",
         "linked_job": "job_trucker",
         "cut_pct": 9.0,
@@ -302,7 +299,8 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "name": "Служба бронеперевозок",
         "price_rub": 360000,
         "limited": True,
-        "limit": 15,
+        "limit": 4,
+        "max_per_user": 1,
         "source_type": "job",
         "linked_job": "job_collector",
         "cut_pct": 8.0,
@@ -312,7 +310,8 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "name": "Сеть техцентров и СТО",
         "price_rub": 300000,
         "limited": True,
-        "limit": 18,
+        "limit": 5,
+        "max_per_user": 1,
         "source_type": "job",
         "linked_job": "job_mechanic",
         "cut_pct": 9.5,
@@ -322,7 +321,8 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "name": "Торговый синдикат",
         "price_rub": 450000,
         "limited": True,
-        "limit": 12,
+        "limit": 3,
+        "max_per_user": 1,
         "source_type": "job",
         "linked_job": "job_dealer",
         "cut_pct": 7.5,
@@ -332,7 +332,8 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "name": "Кибер-синдикат",
         "price_rub": 600000,
         "limited": True,
-        "limit": 10,
+        "limit": 3,
+        "max_per_user": 1,
         "source_type": "job",
         "linked_job": "job_hacker",
         "cut_pct": 7.0,
@@ -342,7 +343,8 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "name": "Казино",
         "price_rub": 750000,
         "limited": True,
-        "limit": 8,
+        "limit": 3,
+        "max_per_user": 1,
         "source_type": "casino",
         "linked_job": None,
         "cut_pct": 6.0,
@@ -352,7 +354,8 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "name": "Маркет",
         "price_rub": 400000,
         "limited": True,
-        "limit": 15,
+        "limit": 4,
+        "max_per_user": 1,
         "source_type": "market",
         "linked_job": None,
         "cut_pct": 5.0,
@@ -362,7 +365,8 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "name": "Банк",
         "price_rub": 850000,
         "limited": True,
-        "limit": 6,
+        "limit": 3,
+        "max_per_user": 1,
         "source_type": "bank",
         "linked_job": None,
         "cut_pct": 4.0,
@@ -373,6 +377,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "price_rub": 40000,
         "limited": False,
         "limit": None,
+        "max_per_user": None,
         "source_type": None,
         "linked_job": None,
         "cut_pct": 0.0,
@@ -383,6 +388,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "price_rub": 500000,
         "limited": False,
         "limit": None,
+        "max_per_user": None,
         "source_type": None,
         "linked_job": None,
         "cut_pct": 0.0,
@@ -608,7 +614,68 @@ class Database:
                     "INSERT OR IGNORE INTO biz_treasury (biz_id, treasury_rub) VALUES (?, 0.0)",
                     (bid,),
                 )
+            # Нормализация лимитированных бизнесов: не более max_per_user (1) на игрока
+            db.row_factory = aiosqlite.Row
+            cur = await db.execute("SELECT user_id, businesses_json FROM users")
+            for row in await cur.fetchall():
+                bmap = json.loads(row["businesses_json"] or "{}")
+                changed = False
+                for bid, bcfg in BUSINESSES.items():
+                    if bcfg.get("limited") and int(bmap.get(bid, 0)) > int(bcfg.get("max_per_user") or 1):
+                        bmap[bid] = int(bcfg.get("max_per_user") or 1)
+                        changed = True
+                if changed:
+                    await db.execute(
+                        "UPDATE users SET businesses_json = ? WHERE user_id = ?",
+                        (json.dumps(bmap, ensure_ascii=False), row["user_id"]),
+                    )
             await db.commit()
+
+    async def buy_business_safe(self, user_id: int, biz_id: str) -> Tuple[bool, str]:
+        """Атомарная покупка бизнеса с проверкой лимита на игрока и лимита на сервер."""
+        b = BUSINESSES.get(biz_id)
+        if not b:
+            return False, "Бизнес не найден."
+
+        async with self._lock:
+            async with aiosqlite.connect(self.db_path) as db:
+                db.row_factory = aiosqlite.Row
+                cur = await db.execute("SELECT rub, businesses_json FROM users WHERE user_id = ?", (user_id,))
+                row = await cur.fetchone()
+                if not row:
+                    return False, "Игрок не найден."
+
+                rub_bal = float(row["rub"])
+                price = float(b["price_rub"])
+                if rub_bal < price:
+                    return False, "❌ Недостаточно рублей для покупки бизнеса."
+
+                biz_map = json.loads(row["businesses_json"] or "{}")
+                cur_owned = int(biz_map.get(biz_id, 0))
+
+                if b.get("limited"):
+                    max_per_user = int(b.get("max_per_user") or 1)
+                    if cur_owned >= max_per_user:
+                        return False, f"❌ Лимит: нельзя иметь больше <b>{max_per_user}</b> шт. бизнеса «{b['name']}» в одни руки!"
+
+                    total_taken = 0
+                    cur_all = await db.execute("SELECT businesses_json FROM users")
+                    for r_all in await cur_all.fetchall():
+                        m_all = json.loads(r_all["businesses_json"] or "{}")
+                        total_taken += int(m_all.get(biz_id, 0))
+
+                    server_limit = int(b.get("limit") or 1)
+                    if total_taken >= server_limit:
+                        return False, f"❌ Все лимитированные места бизнеса «{b['name']}» ({server_limit}) уже заняты!"
+
+                biz_map[biz_id] = cur_owned + 1
+                await db.execute(
+                    "UPDATE users SET rub = ?, businesses_json = ? WHERE user_id = ?",
+                    (round(rub_bal - price, 2), json.dumps(biz_map, ensure_ascii=False), user_id),
+                )
+                await db.commit()
+
+        return True, f"🏢 Вы купили бизнес «<b>{b['name']}</b>»!"
 
     async def distribute_limited_biz_profit(
         self,
@@ -616,10 +683,6 @@ class Database:
         amount_rub: float,
         job_id: Optional[str] = None,
     ) -> None:
-        """
-        Начисляет процент от действий/заработка игроков в казну владельцев
-        соответствующих лимитированных бизнесов. Ничего не списывает у игрока.
-        """
         if amount_rub <= 0:
             return
 
@@ -654,11 +717,10 @@ class Database:
                         continue
                     cut_pct = float(BUSINESSES[bid].get("cut_pct", 0.0))
                     total_cut = round(amount_rub * (cut_pct / 100.0), 2)
-                    per_unit = round(total_cut / cnt, 2)
-                    if per_unit > 0:
+                    if total_cut > 0:
                         await db.execute(
                             "UPDATE biz_treasury SET treasury_rub = treasury_rub + ? WHERE biz_id = ?",
-                            (per_unit * cnt, bid),
+                            (total_cut, bid),
                         )
                 await db.commit()
 
@@ -686,18 +748,13 @@ class Database:
                 if avail <= 0:
                     return False, "В казне этого бизнеса пока пусто."
 
-                cur_u = await db.execute("SELECT businesses_json, rub FROM users WHERE user_id = ?", (user_id,))
-                u_row = await cur_u.fetchone()
-                bmap = json.loads(u_row["businesses_json"] or "{}")
-                my_qty = int(bmap.get(biz_id, 0))
-
                 total_owners = 0
                 cur_all = await db.execute("SELECT businesses_json FROM users")
                 for r in await cur_all.fetchall():
                     m = json.loads(r["businesses_json"] or "{}")
                     total_owners += int(m.get(biz_id, 0))
 
-                share = round(avail * (my_qty / max(1, total_owners)), 2)
+                share = round(avail * (owned_qty / max(1, total_owners)), 2)
                 if share <= 0:
                     return False, "Недостаточно средств в казне для вывода."
 
