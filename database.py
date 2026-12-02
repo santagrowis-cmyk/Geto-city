@@ -10,6 +10,47 @@ RUB_PER_USD = 2000.0
 STARS_PER_USD = 2.0
 USD_PER_STAR = 1.5
 
+RARITIES_ORDER: List[str] = [
+    "Обычный",
+    "Редкий",
+    "Эпический",
+    "Легендарный",
+    "Мифический",
+]
+
+# Базовые веса редкостей при крафте (в процентах). Месячный пропуск смещает шансы в сторону редких/легендарных/мифических.
+RARITY_BASE_WEIGHTS: Dict[str, float] = {
+    "Обычный": 42.0,
+    "Редкий": 27.0,
+    "Эпический": 17.0,
+    "Легендарный": 9.5,
+    "Мифический": 4.5,
+}
+
+RARITY_PASS_WEIGHT_DELTA: Dict[str, float] = {
+    "Обычный": -12.0,
+    "Редкий": 2.0,
+    "Эпический": 4.0,
+    "Легендарный": 3.5,
+    "Мифический": 2.5,
+}
+
+# Множители зарплаты и кулдауна для каждой редкости скрафченного предмета на выбранной работе
+RARITY_EFFECTS: Dict[str, Dict[str, Any]] = {
+    "Обычный": {"work_mult": 1.06, "cd_mult": 0.96, "sell_rub": 1500},
+    "Редкий": {"work_mult": 1.14, "cd_mult": 0.92, "sell_rub": 4200},
+    "Эпический": {"work_mult": 1.25, "cd_mult": 0.87, "sell_rub": 11500},
+    "Легендарный": {"work_mult": 1.40, "cd_mult": 0.80, "sell_rub": 28000},
+    "Мифический": {"work_mult": 1.65, "cd_mult": 0.72, "sell_rub": 75000},
+}
+
+# Стоимость одной попытки крафта на работу (в ресурсах)
+JOB_CRAFT_COST: Dict[str, int] = {
+    "res_iron": 3,
+    "res_parts": 2,
+    "res_gold": 1,
+}
+
 RESOURCES: Dict[str, Dict[str, Any]] = {
     "res_iron": {"id": "res_iron", "name": "Железная руда", "sell_rub": 150},
     "res_gold": {"id": "res_gold", "name": "Золотой слиток", "sell_rub": 600},
@@ -18,34 +59,86 @@ RESOURCES: Dict[str, Dict[str, Any]] = {
     "res_parts": {"id": "res_parts", "name": "Заводские детали", "sell_rub": 450},
 }
 
-CRAFT_ITEMS: Dict[str, Dict[str, Any]] = {
-    "cr_1": {
-        "id": "cr_1",
-        "name": "Усиленная кирка",
-        "rarity": "Обычный",
-        "shop_usd": None,
-        "work_mult": 1.06,
-        "cd_mult": 0.96,
-        "base_sell_rub": 1500,
+# Профессии, на которые можно скрафтить предмет 5 редкостей
+CRAFTABLE_JOBS: Dict[str, str] = {
+    "job_builder": "Строитель",
+    "job_trucker": "Дальнобойщик",
+    "job_collector": "Инкассатор",
+    "job_mechanic": "Автомеханик",
+    "job_dealer": "Дилер",
+    "job_hacker": "Хакер",
+}
+
+# Названия предметов по (job_id, rarity)
+JOB_CRAFT_NAMES: Dict[str, Dict[str, str]] = {
+    "job_builder": {
+        "Обычный": "Строительная каска и мастерок",
+        "Редкий": "Лазерный уровень и перфоратор",
+        "Эпический": "Гидравлический подъёмник",
+        "Легендарный": "Экзо-каркас прораба",
+        "Мифический": "Нано-молот Архитектора",
     },
-    "cr_2": {
-        "id": "cr_2",
-        "name": "Инженерный набор",
-        "rarity": "Редкий",
-        "shop_usd": None,
-        "work_mult": 1.12,
-        "cd_mult": 0.93,
-        "base_sell_rub": 4200,
+    "job_trucker": {
+        "Обычный": "Навигатор и ремкомплект",
+        "Редкий": "Усиленная подвеска фуры",
+        "Эпический": "Турбо-двигатель трала",
+        "Легендарный": "Автопилот дальнего рейса",
+        "Мифический": "Гипер-тягач «Горизонт»",
     },
-    "cr_3": {
-        "id": "cr_3",
-        "name": "Турбо-экзоскелет",
-        "rarity": "Эпический",
-        "shop_usd": None,
-        "work_mult": 1.20,
-        "cd_mult": 0.88,
-        "base_sell_rub": 11000,
+    "job_collector": {
+        "Обычный": "Бронежилет и сумка инкассатора",
+        "Редкий": "Укреплённый броневик",
+        "Эпический": "Спутниковый трекер и сейф-кейс",
+        "Легендарный": "Титан-инкассатор",
+        "Мифический": "Квантовый бронированный кортеж",
     },
+    "job_mechanic": {
+        "Обычный": "Набор ключей и домкрат",
+        "Редкий": "Диагностический сканер",
+        "Эпический": "Сварочный и турбо-стенд",
+        "Легендарный": "Роботизированный подъёмник",
+        "Мифический": "Мастерская «Абсолют»",
+    },
+    "job_dealer": {
+        "Обычный": "Визитница и кейс",
+        "Редкий": "Защищённый канал связи",
+        "Эпический": "VIP-контракты и портфель",
+        "Легендарный": "Синдикат-связи",
+        "Мифический": "Теневой король сделок",
+    },
+    "job_hacker": {
+        "Обычный": "Скрипт-набор и прокси",
+        "Редкий": "Кастомный эксплойт-пак",
+        "Эпический": "Кластер брутфорса",
+        "Легендарный": "Нейро-дешифратор",
+        "Мифический": "Нулевой день «Призрак»",
+    },
+}
+
+
+def make_job_craft_id(job_id: str, rarity: str) -> str:
+    idx = RARITIES_ORDER.index(rarity) + 1
+    return f"jcraft_{job_id}_r{idx}"
+
+
+def parse_job_craft_id(item_id: str) -> Optional[Tuple[str, str]]:
+    if not item_id.startswith("jcraft_"):
+        return None
+    parts = item_id.split("_")
+    # формат: jcraft_<job>_<name>_r<1..5>
+    if len(parts) < 4 or not parts[-1].startswith("r") or not parts[-1][1:].isdigit():
+        return None
+    r_num = int(parts[-1][1:])
+    if r_num < 1 or r_num > len(RARITIES_ORDER):
+        return None
+    job_id = "_".join(parts[1:-1])
+    if job_id not in CRAFTABLE_JOBS:
+        return None
+    return job_id, RARITIES_ORDER[r_num - 1]
+
+
+# Доп. уникальные крафты из магазина за $
+SHOP_CRAFT_ITEMS: Dict[str, Dict[str, Any]] = {
     "cr_leg_1": {
         "id": "cr_leg_1",
         "name": "Хроно-бур «Атлант»",
@@ -53,7 +146,7 @@ CRAFT_ITEMS: Dict[str, Dict[str, Any]] = {
         "shop_usd": 150,
         "work_mult": 1.32,
         "cd_mult": 0.83,
-        "base_sell_rub": 28000,
+        "sell_rub": 28000,
     },
     "cr_leg_2": {
         "id": "cr_leg_2",
@@ -62,7 +155,7 @@ CRAFT_ITEMS: Dict[str, Dict[str, Any]] = {
         "shop_usd": 150,
         "work_mult": 1.35,
         "cd_mult": 0.82,
-        "base_sell_rub": 30000,
+        "sell_rub": 30000,
     },
     "cr_myth_1": {
         "id": "cr_myth_1",
@@ -71,7 +164,7 @@ CRAFT_ITEMS: Dict[str, Dict[str, Any]] = {
         "shop_usd": 500,
         "work_mult": 1.55,
         "cd_mult": 0.75,
-        "base_sell_rub": 85000,
+        "sell_rub": 85000,
     },
     "cr_myth_2": {
         "id": "cr_myth_2",
@@ -80,18 +173,8 @@ CRAFT_ITEMS: Dict[str, Dict[str, Any]] = {
         "shop_usd": 500,
         "work_mult": 1.60,
         "cd_mult": 0.72,
-        "base_sell_rub": 95000,
+        "sell_rub": 95000,
     },
-}
-
-CRAFT_RECIPES: Dict[str, Dict[str, Any]] = {
-    "cr_1": {"chance": 85, "materials": {"res_iron": 4, "res_crop": 2}},
-    "cr_2": {"chance": 65, "materials": {"res_iron": 6, "res_parts": 3, "res_gold": 2}},
-    "cr_3": {"chance": 45, "materials": {"res_gold": 5, "res_parts": 5, "res_core": 2}},
-    "cr_leg_1": {"chance": 25, "materials": {"res_gold": 10, "res_core": 4}},
-    "cr_leg_2": {"chance": 22, "materials": {"res_gold": 12, "res_core": 5}},
-    "cr_myth_1": {"chance": 12, "materials": {"res_core": 10, "res_gold": 20}},
-    "cr_myth_2": {"chance": 10, "materials": {"res_core": 12, "res_gold": 25}},
 }
 
 FOOD_ITEMS: Dict[str, Dict[str, Any]] = {
@@ -100,7 +183,7 @@ FOOD_ITEMS: Dict[str, Dict[str, Any]] = {
     "food_3": {"id": "food_3", "name": "Эликсир бодрости", "energy": 100, "price_usd": 35, "price_rub": 7000},
 }
 
-# Начальные работы (шахта, завод, ферма — с них падают ресурсы) + профессии
+# Начальные работы (шахта, завод, ферма — падают ресурсы) + крафтовые профессии
 JOBS: Dict[str, Dict[str, Any]] = {
     "job_mine": {
         "id": "job_mine",
@@ -194,7 +277,6 @@ JOBS: Dict[str, Dict[str, Any]] = {
     },
 }
 
-# Лимитированные бизнесы связаны с работами (дают бонус к выплатам и шанс доп. ресурса на работе)
 BUSINESSES: Dict[str, Dict[str, Any]] = {
     "biz_mine_corp": {
         "id": "biz_mine_corp",
@@ -370,10 +452,33 @@ MONTH_PASS_PRICE_USD = 1000
 MONTH_PASS_DURATION_SEC = 30 * 24 * 3600
 
 
+def get_job_craft_catalog() -> Dict[str, Dict[str, Any]]:
+    catalog: Dict[str, Dict[str, Any]] = {}
+    for job_id, job_title in CRAFTABLE_JOBS.items():
+        names_map = JOB_CRAFT_NAMES.get(job_id, {})
+        for rarity in RARITIES_ORDER:
+            item_id = make_job_craft_id(job_id, rarity)
+            eff = RARITY_EFFECTS[rarity]
+            catalog[item_id] = {
+                "id": item_id,
+                "name": f"{names_map.get(rarity, rarity)} ({job_title})",
+                "rarity": rarity,
+                "job_id": job_id,
+                "job_name": job_title,
+                "work_mult": eff["work_mult"],
+                "cd_mult": eff["cd_mult"],
+                "sell_rub": eff["sell_rub"],
+                "category": "job_craft",
+            }
+    return catalog
+
+
 def get_all_items_catalog() -> Dict[str, Dict[str, Any]]:
     catalog: Dict[str, Dict[str, Any]] = {}
-    for k, v in CRAFT_ITEMS.items():
-        catalog[k] = {**v, "category": "craft"}
+    for k, v in get_job_craft_catalog().items():
+        catalog[k] = v
+    for k, v in SHOP_CRAFT_ITEMS.items():
+        catalog[k] = {**v, "category": "shop_craft"}
     for k, v in FOOD_ITEMS.items():
         catalog[k] = {**v, "category": "food"}
     for k, v in RESOURCES.items():
@@ -547,7 +652,6 @@ class Database:
         return 1.0 + (bonus_pct / 100.0)
 
     def calculate_limited_biz_work_bonus(self, user: Dict[str, Any], job_id: str) -> Tuple[float, bool]:
-        """Возвращает (множитель выплаты, есть ли бонус доп. ресурса) от лимитированных бизнесов для конкретной работы."""
         bonus_pct = 0.0
         has_linked = False
         for biz_id, qty in user.get("businesses", {}).items():
@@ -559,15 +663,27 @@ class Database:
                 bonus_pct += float(biz.get("work_bonus_pct", 0)) * int(qty)
         return 1.0 + (bonus_pct / 100.0), has_linked
 
-    def calculate_craft_item_boosts(self, user: Dict[str, Any]) -> Tuple[float, float]:
+    def _item_boosts_for_job(self, item_id: str, job_id: str) -> Tuple[float, float]:
+        if item_id in SHOP_CRAFT_ITEMS:
+            it = SHOP_CRAFT_ITEMS[item_id]
+            return float(it["work_mult"]), float(it["cd_mult"])
+        parsed = parse_job_craft_id(item_id)
+        if parsed:
+            craft_job_id, rarity = parsed
+            if craft_job_id == job_id:
+                eff = RARITY_EFFECTS[rarity]
+                return float(eff["work_mult"]), float(eff["cd_mult"])
+        return 1.0, 1.0
+
+    def calculate_craft_item_boosts(self, user: Dict[str, Any], job_id: str) -> Tuple[float, float]:
         work_mult = 1.0
         cd_mult = 1.0
         inv = user.get("inventory", {})
         for item_id, qty in inv.items():
-            if qty > 0 and item_id in CRAFT_ITEMS:
-                it = CRAFT_ITEMS[item_id]
-                work_mult *= float(it["work_mult"])
-                cd_mult *= float(it["cd_mult"])
+            if qty > 0:
+                w, c = self._item_boosts_for_job(item_id, job_id)
+                work_mult *= w
+                cd_mult *= c
         return work_mult, cd_mult
 
     async def accrue_bank_interest(self, user_id: int) -> Tuple[int, float]:
@@ -680,7 +796,9 @@ class Database:
         return True, f"Куплено: {lot['item_name']} x{lot['qty']}!"
 
     async def create_rental(self, owner_id: int, item_id: str, price_per_hour_rub: float, duration_hours: int) -> Tuple[bool, str]:
-        if item_id not in CRAFT_ITEMS:
+        catalog = get_all_items_catalog()
+        item = catalog.get(item_id)
+        if not item or item.get("category") not in ("job_craft", "shop_craft"):
             return False, "В аренду можно сдавать только крафт-предметы."
         if price_per_hour_rub <= 0 or duration_hours <= 0:
             return False, "Цена за час и длительность должны быть больше 0."
@@ -703,7 +821,7 @@ class Database:
                     INSERT INTO rentals (owner_id, item_id, item_name, price_per_hour_rub, duration_hours, status)
                     VALUES (?, ?, ?, ?, ?, 'open')
                     """,
-                    (owner_id, item_id, CRAFT_ITEMS[item_id]["name"], price_per_hour_rub, duration_hours),
+                    (owner_id, item_id, item["name"], price_per_hour_rub, duration_hours),
                 )
                 await db.commit()
         return True, "Предмет выставлен в аренду."
@@ -765,7 +883,7 @@ class Database:
                 if expired:
                     await db.commit()
 
-    async def get_user_active_rental_boosts(self, user_id: int) -> Tuple[float, float]:
+    async def get_user_active_rental_boosts(self, user_id: int, job_id: str) -> Tuple[float, float]:
         await self.process_expired_rentals()
         now = time.time()
         work_mult = 1.0
@@ -778,10 +896,9 @@ class Database:
             )
             rows = await cur.fetchall()
             for r in rows:
-                it = CRAFT_ITEMS.get(r["item_id"])
-                if it:
-                    work_mult *= float(it["work_mult"])
-                    cd_mult *= float(it["cd_mult"])
+                w, c = self._item_boosts_for_job(r["item_id"], job_id)
+                work_mult *= w
+                cd_mult *= c
         return work_mult, cd_mult
 
     async def create_limited_business_auction(
@@ -822,7 +939,6 @@ class Database:
         return True, f"Бизнес «{biz['name']}» выставлен на аукцион ({currency})!"
 
     async def place_auction_bid(self, bidder_id: int, auction_id: int, bid_amount: float) -> Tuple[bool, str]:
-        """Принимает ставку в рублях (RUB) или долларах (USD) с пересчётом по курсу 1 $ = 2 000 ₽."""
         now = time.time()
         async with self._lock:
             async with aiosqlite.connect(self.db_path) as db:
@@ -846,14 +962,12 @@ class Database:
                 bal_field = "rub" if curr == "RUB" else "usd"
                 curr_label = "₽" if curr == "RUB" else "$"
 
-                # Если ставка введена в другой валюте — конвертируем в валюту лота по курсу 1 $ = 2000 ₽
                 user_rub = float(bidder["rub"])
                 user_usd = float(bidder["usd"])
                 if float(bidder[bal_field]) >= bid_amount:
                     effective_bid = bid_amount
                     pay_currency = curr
                 else:
-                    # Пробуем оплатить альтернативной валютой по курсу 2000
                     if curr == "RUB":
                         alt_usd_needed = bid_amount / RUB_PER_USD
                         if user_usd >= alt_usd_needed:
@@ -872,78 +986,4 @@ class Database:
                 if effective_bid <= float(auc["current_bid"]):
                     return False, f"Ставка должна быть выше текущей ({float(auc['current_bid']):,.2f} {curr_label})."
 
-                prev_bidder_id = auc["highest_bidder_id"]
-                prev_bid = float(auc["current_bid"])
-                if prev_bidder_id and prev_bidder_id != bidder_id:
-                    await db.execute(
-                        f"UPDATE users SET {bal_field} = {bal_field} + ? WHERE user_id = ?",
-                        (prev_bid, prev_bidder_id),
-                    )
-
-                if pay_currency == curr:
-                    await db.execute(
-                        f"UPDATE users SET {bal_field} = {bal_field} - ? WHERE user_id = ?",
-                        (effective_bid, bidder_id),
-                    )
-                elif pay_currency == "USD_CONVERTED":
-                    usd_spent = round(effective_bid / RUB_PER_USD, 2)
-                    await db.execute(
-                        "UPDATE users SET usd = usd - ? WHERE user_id = ?",
-                        (usd_spent, bidder_id),
-                    )
-                elif pay_currency == "RUB_CONVERTED":
-                    rub_spent = round(effective_bid * RUB_PER_USD, 2)
-                    await db.execute(
-                        "UPDATE users SET rub = rub - ? WHERE user_id = ?",
-                        (rub_spent, bidder_id),
-                    )
-
-                await db.execute(
-                    """
-                    UPDATE auctions
-                    SET current_bid = ?, highest_bidder_id = ?
-                    WHERE auction_id = ?
-                    """,
-                    (effective_bid, bidder_id, auction_id),
-                )
-                await db.commit()
-        return True, f"Ставка {effective_bid:,.2f} {curr_label} принята!"
-
-    async def settle_finished_auctions(self) -> None:
-        now = time.time()
-        async with self._lock:
-            async with aiosqlite.connect(self.db_path) as db:
-                db.row_factory = aiosqlite.Row
-                cur = await db.execute("SELECT * FROM auctions WHERE status = 'active' AND ends_at <= ?", (now,))
-                rows = await cur.fetchall()
-                for auc in rows:
-                    curr = auc["currency"]
-                    bal_field = "rub" if curr == "RUB" else "usd"
-                    winner_id = auc["highest_bidder_id"]
-                    if winner_id:
-                        cur_w = await db.execute("SELECT businesses_json FROM users WHERE user_id = ?", (winner_id,))
-                        w_row = await cur_w.fetchone()
-                        if w_row:
-                            w_biz = json.loads(w_row["businesses_json"] or "{}")
-                            w_biz[auc["biz_id"]] = int(w_biz.get(auc["biz_id"], 0)) + 1
-                            await db.execute(
-                                "UPDATE users SET businesses_json = ? WHERE user_id = ?",
-                                (json.dumps(w_biz, ensure_ascii=False), winner_id),
-                            )
-                        await db.execute(
-                            f"UPDATE users SET {bal_field} = {bal_field} + ? WHERE user_id = ?",
-                            (float(auc["current_bid"]), auc["seller_id"]),
-                        )
-                    else:
-                        cur_s = await db.execute("SELECT businesses_json FROM users WHERE user_id = ?", (auc["seller_id"],))
-                        s_row = await cur_s.fetchone()
-                        if s_row:
-                            s_biz = json.loads(s_row["businesses_json"] or "{}")
-                            s_biz[auc["biz_id"]] = int(s_biz.get(auc["biz_id"], 0)) + 1
-                            await db.execute(
-                                "UPDATE users SET businesses_json = ? WHERE user_id = ?",
-                                (json.dumps(s_biz, ensure_ascii=False), auc["seller_id"]),
-                            )
-                    await db.execute("UPDATE auctions SET status = 'closed' WHERE auction_id = ?", (auc["auction_id"],))
-                if rows:
-                    await db.commit()
+                prev
