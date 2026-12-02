@@ -154,7 +154,6 @@ def init_db():
             """
         )
 
-        # Мягкая достройка колонок, если база уже существовала
         _ensure_column(conn, "users", "xp", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "users", "starter_stamina", "INTEGER NOT NULL DEFAULT 100")
         _ensure_column(conn, "users", "max_starter_stamina", "INTEGER NOT NULL DEFAULT 100")
@@ -180,22 +179,28 @@ def init_db():
         conn.commit()
 
 
+def user_exists(user_id: int) -> bool:
+    with get_conn() as conn:
+        row = conn.execute("SELECT 1 FROM users WHERE user_id = ?", (int(user_id),)).fetchone()
+        return row is not None
+
+
 def get_user(user_id: int, default_name: str = "Игрок") -> dict:
     now = time.time()
     clean_name = ((default_name or "Игрок").strip() or "Игрок")[:20]
 
     with get_conn() as conn:
-        row = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
+        row = conn.execute("SELECT * FROM users WHERE user_id = ?", (int(user_id),)).fetchone()
         if not row:
             conn.execute(
                 """
                 INSERT INTO users (user_id, nickname, last_stamina_ts, last_bank_ts)
                 VALUES (?, ?, ?, ?)
                 """,
-                (user_id, clean_name, now, now),
+                (int(user_id), clean_name, now, now),
             )
             conn.commit()
-            row = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
+            row = conn.execute("SELECT * FROM users WHERE user_id = ?", (int(user_id),)).fetchone()
 
         user = dict(row)
         last_ts = float(user.get("last_stamina_ts") or now)
@@ -233,7 +238,7 @@ def get_user(user_id: int, default_name: str = "Игрок") -> dict:
                 SET starter_stamina = ?, work_stamina = ?, last_stamina_ts = ?
                 WHERE user_id = ?
                 """,
-                (new_st, new_wk, new_ts, user_id),
+                (new_st, new_wk, new_ts, int(user_id)),
             )
             conn.commit()
             user["starter_stamina"] = new_st
@@ -250,33 +255,33 @@ def get_user(user_id: int, default_name: str = "Игрок") -> dict:
 def update_user(user_id: int, **kwargs):
     if not kwargs:
         return
-    get_user(user_id)
+    get_user(int(user_id))
     cols = ", ".join(f"{k} = ?" for k in kwargs)
-    vals = list(kwargs.values()) + [user_id]
+    vals = list(kwargs.values()) + [int(user_id)]
     with get_conn() as conn:
         conn.execute(f"UPDATE users SET {cols} WHERE user_id = ?", vals)
         conn.commit()
 
 
 def add_balance(user_id: int, rub: int = 0, usd: int = 0):
-    get_user(user_id)
+    get_user(int(user_id))
     with get_conn() as conn:
         conn.execute(
             "UPDATE users SET rub = rub + ?, usd = usd + ? WHERE user_id = ?",
-            (int(rub), int(usd), user_id),
+            (int(rub), int(usd), int(user_id)),
         )
         conn.commit()
 
 
 def add_xp(user_id: int, amount: int) -> tuple[int, bool]:
     if amount <= 0:
-        u = get_user(user_id)
+        u = get_user(int(user_id))
         return u["level"], False
-    old_u = get_user(user_id)
+    old_u = get_user(int(user_id))
     old_lvl = old_u["level"]
     new_xp = int(old_u.get("xp") or 0) + int(amount)
-    update_user(user_id, xp=new_xp)
-    new_u = get_user(user_id)
+    update_user(int(user_id), xp=new_xp)
+    new_u = get_user(int(user_id))
     return new_u["level"], new_u["level"] > old_lvl
 
 
@@ -284,7 +289,7 @@ def get_job_cd_left(user_id: int, job_name: str) -> int:
     with get_conn() as conn:
         row = conn.execute(
             "SELECT next_ts FROM job_cooldowns WHERE user_id = ? AND job_name = ?",
-            (user_id, job_name),
+            (int(user_id), job_name),
         ).fetchone()
     if not row:
         return 0
@@ -299,7 +304,7 @@ def set_job_cd(user_id: int, job_name: str, seconds: int):
             INSERT INTO job_cooldowns (user_id, job_name, next_ts) VALUES (?, ?, ?)
             ON CONFLICT(user_id, job_name) DO UPDATE SET next_ts = excluded.next_ts
             """,
-            (user_id, job_name, next_ts),
+            (int(user_id), job_name, next_ts),
         )
         conn.commit()
 
@@ -308,7 +313,7 @@ def get_equipped_job_item(user_id: int, job_name: str) -> dict | None:
     with get_conn() as conn:
         row = conn.execute(
             "SELECT * FROM equipped_job_items WHERE user_id = ? AND job_name = ?",
-            (user_id, job_name),
+            (int(user_id), job_name),
         ).fetchone()
     return dict(row) if row else None
 
@@ -317,7 +322,7 @@ def get_all_equipped_items(user_id: int) -> list[dict]:
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT * FROM equipped_job_items WHERE user_id = ? ORDER BY job_name ASC",
-            (user_id,),
+            (int(user_id),),
         ).fetchall()
     return [dict(r) for r in rows]
 
@@ -326,28 +331,29 @@ def get_resource(user_id: int, res_key: str) -> int:
     with get_conn() as conn:
         row = conn.execute(
             "SELECT qty FROM resources WHERE user_id = ? AND res_key = ?",
-            (user_id, res_key),
+            (int(user_id), res_key),
         ).fetchone()
         return int(row["qty"]) if row else 0
 
 
 def add_resource(user_id: int, res_key: str, delta: int) -> int:
+    get_user(int(user_id))
     with get_conn() as conn:
-        cur = get_resource(user_id, res_key)
+        cur = get_resource(int(user_id), res_key)
         new_qty = max(0, cur + int(delta))
         conn.execute(
             """
             INSERT INTO resources (user_id, res_key, qty) VALUES (?, ?, ?)
             ON CONFLICT(user_id, res_key) DO UPDATE SET qty = excluded.qty
             """,
-            (user_id, res_key, new_qty),
+            (int(user_id), res_key, new_qty),
         )
         conn.commit()
         return new_qty
 
 
 def spend_stamina(user_id: int, pool: str, amount: int) -> bool:
-    user = get_user(user_id)
+    user = get_user(int(user_id))
     field = "starter_stamina" if pool == "starter" else "work_stamina"
     cost = max(0, int(amount))
     if int(user[field]) < cost:
@@ -360,25 +366,25 @@ def spend_stamina(user_id: int, pool: str, amount: int) -> bool:
     )
     new_val = int(user[field]) - cost
     new_ts = now if was_full else float(user["last_stamina_ts"] or now)
-    update_user(user_id, **{field: new_val, "last_stamina_ts": new_ts})
+    update_user(int(user_id), **{field: new_val, "last_stamina_ts": new_ts})
     return True
 
 
 def calc_bank_interest(user_id: int) -> int:
-    user = get_user(user_id)
+    user = get_user(int(user_id))
     now = time.time()
     bank_val = int(user.get("bank") or 0)
     last_bank_ts = float(user.get("last_bank_ts") or now)
 
     if bank_val <= 0:
-        update_user(user_id, last_bank_ts=now)
+        update_user(int(user_id), last_bank_ts=now)
         return 0
 
     days = int((now - last_bank_ts) // 86400)
     if days > 0:
         new_bank = int(bank_val * (1.03 ** days))
         update_user(
-            user_id,
+            int(user_id),
             bank=new_bank,
             last_bank_ts=last_bank_ts + days * 86400,
         )
@@ -395,7 +401,7 @@ def add_item(
     cd_reduction: float = 0.0,
     pay_mult: float = 1.0,
 ):
-    get_user(user_id)
+    get_user(int(user_id))
     with get_conn() as conn:
         conn.execute(
             """
@@ -403,7 +409,7 @@ def add_item(
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                user_id,
+                int(user_id),
                 name,
                 rarity,
                 int(sell_price),
@@ -418,7 +424,7 @@ def add_item(
 def get_inventory(user_id: int) -> list[dict]:
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT * FROM inventory WHERE user_id = ? ORDER BY id DESC", (user_id,)
+            "SELECT * FROM inventory WHERE user_id = ? ORDER BY id DESC", (int(user_id),)
         ).fetchall()
         return [dict(r) for r in rows]
 
@@ -426,7 +432,7 @@ def get_inventory(user_id: int) -> list[dict]:
 def equip_item(user_id: int, item_id: int) -> tuple[bool, str]:
     with get_conn() as conn:
         row = conn.execute(
-            "SELECT * FROM inventory WHERE id = ? AND user_id = ?", (int(item_id), user_id)
+            "SELECT * FROM inventory WHERE id = ? AND user_id = ?", (int(item_id), int(user_id))
         ).fetchone()
         if not row:
             return False, "Предмет с таким ID не найден."
@@ -438,7 +444,7 @@ def equip_item(user_id: int, item_id: int) -> tuple[bool, str]:
         new_rank = RARITY_ORDER.get(row["rarity"], 0)
         cur_eq = conn.execute(
             "SELECT * FROM equipped_job_items WHERE user_id = ? AND job_name = ?",
-            (user_id, j_name),
+            (int(user_id), j_name),
         ).fetchone()
 
         if cur_eq:
@@ -454,7 +460,7 @@ def equip_item(user_id: int, item_id: int) -> tuple[bool, str]:
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    user_id,
+                    int(user_id),
                     cur_eq["item_name"],
                     cur_eq["rarity"],
                     max(500, int(float(cur_eq["pay_mult"] or 1.0) * 2500)),
@@ -476,7 +482,7 @@ def equip_item(user_id: int, item_id: int) -> tuple[bool, str]:
                 pay_mult = excluded.pay_mult
             """,
             (
-                user_id,
+                int(user_id),
                 j_name,
                 row["name"],
                 row["rarity"],
@@ -487,21 +493,21 @@ def equip_item(user_id: int, item_id: int) -> tuple[bool, str]:
         conn.commit()
 
     cd_pct = int(round((row["cd_reduction"] or 0.0) * 100))
-    mult = float(row["pay_mult"] or 1.0)
-    bonus_txt = f"-{cd_pct}% КД" + (f", x{mult:g} прибыль" if mult > 1.0 else "")
+    pay_bonus_pct = int(round((float(row["pay_mult"] or 1.0) - 1.0) * 100))
+    bonus_txt = f"-{cd_pct}% КД" + (f", +{pay_bonus_pct}% к выплате" if pay_bonus_pct > 0 else "")
     return True, f"Экипировано на <b>{j_name}</b>: <b>{row['name']}</b> ({row['rarity']}) — <b>{bonus_txt}</b>!"
 
 
 def sell_item_npc(user_id: int, item_id: int) -> tuple[bool, int, str]:
     with get_conn() as conn:
         row = conn.execute(
-            "SELECT * FROM inventory WHERE id = ? AND user_id = ?", (int(item_id), user_id)
+            "SELECT * FROM inventory WHERE id = ? AND user_id = ?", (int(item_id), int(user_id))
         ).fetchone()
         if not row:
             return False, 0, ""
         sell_val = int(row["sell_price"] or 0)
         conn.execute("DELETE FROM inventory WHERE id = ?", (int(item_id),))
-        conn.execute("UPDATE users SET rub = rub + ? WHERE user_id = ?", (sell_val, user_id))
+        conn.execute("UPDATE users SET rub = rub + ? WHERE user_id = ?", (sell_val, int(user_id)))
         conn.commit()
         return True, sell_val, row["name"]
 
@@ -512,7 +518,7 @@ def list_item_market(user_id: int, item_id: int, price: int) -> tuple[bool, str]
         return False, "Минимальная цена на рынке — 100 ₽."
     with get_conn() as conn:
         row = conn.execute(
-            "SELECT * FROM inventory WHERE id = ? AND user_id = ?", (int(item_id), user_id)
+            "SELECT * FROM inventory WHERE id = ? AND user_id = ?", (int(item_id), int(user_id))
         ).fetchone()
         if not row:
             return False, "Предмет с таким ID не найден в инвентаре."
@@ -523,7 +529,7 @@ def list_item_market(user_id: int, item_id: int, price: int) -> tuple[bool, str]
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                user_id,
+                int(user_id),
                 row["name"],
                 row["rarity"],
                 clean_price,
@@ -545,13 +551,13 @@ def get_market_listings(limit: int = 15) -> list[dict]:
 
 
 def buy_market_listing(buyer_id: int, listing_id: int) -> tuple[bool, str]:
-    buyer = get_user(buyer_id)
+    buyer = get_user(int(buyer_id))
     commission = 0
     with get_conn() as conn:
         lot = conn.execute("SELECT * FROM market WHERE id = ?", (int(listing_id),)).fetchone()
         if not lot:
             return False, "Лот не найден или уже куплен."
-        if int(lot["seller_id"]) == buyer_id:
+        if int(lot["seller_id"]) == int(buyer_id):
             return False, "Нельзя купить собственный лот."
         price = int(lot["price"])
         if int(buyer["rub"]) < price:
@@ -559,7 +565,7 @@ def buy_market_listing(buyer_id: int, listing_id: int) -> tuple[bool, str]:
 
         commission = int(price * 0.05)
         seller_gets = price - commission
-        conn.execute("UPDATE users SET rub = rub - ? WHERE user_id = ?", (price, buyer_id))
+        conn.execute("UPDATE users SET rub = rub - ? WHERE user_id = ?", (price, int(buyer_id)))
         conn.execute(
             "UPDATE users SET rub = rub + ? WHERE user_id = ?", (seller_gets, int(lot["seller_id"]))
         )
@@ -569,7 +575,7 @@ def buy_market_listing(buyer_id: int, listing_id: int) -> tuple[bool, str]:
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                buyer_id,
+                int(buyer_id),
                 lot["item_name"],
                 lot["rarity"],
                 max(100, price // 2),
@@ -608,7 +614,7 @@ def get_user_businesses(user_id: int) -> list[dict]:
     now = time.time()
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT * FROM user_businesses WHERE user_id = ? ORDER BY id ASC", (user_id,)
+            "SELECT * FROM user_businesses WHERE user_id = ? ORDER BY id ASC", (int(user_id),)
         ).fetchall()
         result = []
         for r in rows:
@@ -629,10 +635,10 @@ def buy_business(
     currency: str = "rub",
     limit: int | None = None,
 ) -> tuple[bool, str]:
-    user = get_user(user_id)
+    user = get_user(int(user_id))
     cost = int(price)
     if limit is not None and count_business_owners(biz_key) >= int(limit):
-        return False, "Лимит на этот бизнес исчерпан!"
+        return False, f"Лимит на этот бизнес исчерпан ({int(limit)}/{int(limit)})!"
     if currency == "rub" and int(user["rub"]) < cost:
         return False, "Недостаточно рублей."
     if currency == "usd" and int(user["usd"]) < cost:
@@ -640,22 +646,22 @@ def buy_business(
 
     with get_conn() as conn:
         if currency == "rub":
-            conn.execute("UPDATE users SET rub = rub - ? WHERE user_id = ?", (cost, user_id))
+            conn.execute("UPDATE users SET rub = rub - ? WHERE user_id = ?", (cost, int(user_id)))
         else:
-            conn.execute("UPDATE users SET usd = usd - ? WHERE user_id = ?", (cost, user_id))
+            conn.execute("UPDATE users SET usd = usd - ? WHERE user_id = ?", (cost, int(user_id)))
         conn.execute(
             """
             INSERT INTO user_businesses (user_id, biz_key, name, hourly_income, accrued, last_collect_ts)
             VALUES (?, ?, ?, ?, 0, ?)
             """,
-            (user_id, biz_key, name, int(hourly), time.time()),
+            (int(user_id), biz_key, name, int(hourly), time.time()),
         )
         conn.commit()
     return True, f"Ты купил бизнес <b>{name}</b>! Базовый доход: {int(hourly):,} ₽/час."
 
 
 def collect_businesses(user_id: int) -> int:
-    bizes = get_user_businesses(user_id)
+    bizes = get_user_businesses(int(user_id))
     total = sum(int(b["accrued"]) for b in bizes)
     if total <= 0:
         return 0
@@ -663,9 +669,9 @@ def collect_businesses(user_id: int) -> int:
     with get_conn() as conn:
         conn.execute(
             "UPDATE user_businesses SET accrued = 0, last_collect_ts = ? WHERE user_id = ?",
-            (now, user_id),
+            (now, int(user_id)),
         )
-        conn.execute("UPDATE users SET rub = rub + ? WHERE user_id = ?", (total, user_id))
+        conn.execute("UPDATE users SET rub = rub + ? WHERE user_id = ?", (total, int(user_id)))
         conn.commit()
     return total
 
@@ -678,7 +684,7 @@ def create_dice_room(creator_id: int, creator_name: str, bet: int, max_players: 
             INSERT INTO dice_rooms (creator_id, creator_name, bet, max_players, created_at)
             VALUES (?, ?, ?, ?, ?)
             """,
-            (creator_id, clean_name, int(bet), int(max_players), time.time()),
+            (int(creator_id), clean_name, int(bet), int(max_players), time.time()),
         )
         room_id = int(cur.lastrowid)
         conn.execute(
@@ -686,7 +692,7 @@ def create_dice_room(creator_id: int, creator_name: str, bet: int, max_players: 
             INSERT INTO dice_room_players (room_id, user_id, nickname, roll)
             VALUES (?, ?, ?, NULL)
             """,
-            (room_id, creator_id, clean_name),
+            (room_id, int(creator_id), clean_name),
         )
         conn.commit()
         return room_id
@@ -723,7 +729,7 @@ def join_dice_room(room_id: int, user_id: int, nickname: str) -> tuple[bool, str
     room, players = get_dice_room_details(int(room_id))
     if not room:
         return False, "Комната не найдена.", []
-    if any(int(p["user_id"]) == user_id for p in players):
+    if any(int(p["user_id"]) == int(user_id) for p in players):
         return False, "Ты уже в этой комнате.", players
     if len(players) >= int(room["max_players"]):
         return False, "В комнате уже набрано максимум игроков.", players
@@ -735,7 +741,7 @@ def join_dice_room(room_id: int, user_id: int, nickname: str) -> tuple[bool, str
             INSERT INTO dice_room_players (room_id, user_id, nickname, roll)
             VALUES (?, ?, ?, NULL)
             """,
-            (int(room_id), user_id, clean_name),
+            (int(room_id), int(user_id), clean_name),
         )
         conn.commit()
     _, updated_players = get_dice_room_details(int(room_id))
@@ -746,7 +752,7 @@ def set_dice_roll(room_id: int, user_id: int, roll: int) -> list[dict]:
     with get_conn() as conn:
         conn.execute(
             "UPDATE dice_room_players SET roll = ? WHERE room_id = ? AND user_id = ?",
-            (int(roll), int(room_id), user_id),
+            (int(roll), int(room_id), int(user_id)),
         )
         conn.commit()
     _, players = get_dice_room_details(int(room_id))
