@@ -370,10 +370,103 @@ HOUSES: Dict[str, dict] = {
     "house_c5": {"id": "house_c5", "class": "prem", "class_name": "Резиденция «Олимп»", "price_rub": 3_200_000, "max_buy": 1, "work_bonus_pct": 15, "rating": 400},
 }
 
+# Все 9 лимитированных бизнесов — по 1 шт. на весь сервер
 BUSINESSES: Dict[str, dict] = {
     "biz_kiosk": {"id": "biz_kiosk", "name": "Ларек у дома", "emoji": "🏪", "price_rub": 120_000, "limited": False, "rating": 25},
     "biz_cafe": {"id": "biz_cafe", "name": "Кофейня", "emoji": "☕", "price_rub": 350_000, "limited": False, "rating": 60},
     "biz_sto": {"id": "biz_sto", "name": "Автосервис", "emoji": "🛠️", "price_rub": 850_000, "limited": False, "rating": 130},
+
+    # 1. Строитель — 20% от зарплаты смены
+    "biz_lim_builder": {
+        "id": "biz_lim_builder",
+        "name": "Стройтрест «Монолит»",
+        "emoji": "🧱",
+        "price_rub": 500_000,
+        "min_auction_rub": 500_000,
+        "limited": True,
+        "limit": 1,
+        "max_per_user": 1,
+        "rating": 260,
+        "job_id": "job_builder",
+        "income_pct": 20.0,
+        "income_desc": "получает 20% от зарплаты смен работы «Строитель»",
+    },
+    # 2. Дальнобойщик — 15% от зарплаты смены
+    "biz_lim_trucker": {
+        "id": "biz_lim_trucker",
+        "name": "Транспортная база «Магистраль»",
+        "emoji": "🚚",
+        "price_rub": 750_000,
+        "min_auction_rub": 750_000,
+        "limited": True,
+        "limit": 1,
+        "max_per_user": 1,
+        "rating": 300,
+        "job_id": "job_trucker",
+        "income_pct": 15.0,
+        "income_desc": "получает 15% от зарплаты смен работы «Дальнобойщик»",
+    },
+    # 3. Инкассатор — 15% от зарплаты смены
+    "biz_lim_collector": {
+        "id": "biz_lim_collector",
+        "name": "Бронецентр «Форт»",
+        "emoji": "🛡️",
+        "price_rub": 900_000,
+        "min_auction_rub": 900_000,
+        "limited": True,
+        "limit": 1,
+        "max_per_user": 1,
+        "rating": 340,
+        "job_id": "job_collector",
+        "income_pct": 15.0,
+        "income_desc": "получает 15% от зарплаты смен работы «Инкассатор»",
+    },
+    # 4. Автомеханик — 12% от зарплаты смены
+    "biz_lim_mechanic": {
+        "id": "biz_lim_mechanic",
+        "name": "Техцентр «Форсаж»",
+        "emoji": "🔧",
+        "price_rub": 1_100_000,
+        "min_auction_rub": 1_100_000,
+        "limited": True,
+        "limit": 1,
+        "max_per_user": 1,
+        "rating": 380,
+        "job_id": "job_mechanic",
+        "income_pct": 12.0,
+        "income_desc": "получает 12% от зарплаты смен работы «Автомеханик»",
+    },
+    # 5. Дилер — 8% от зарплаты смены
+    "biz_lim_dealer": {
+        "id": "biz_lim_dealer",
+        "name": "Торговый дом «Синдикат»",
+        "emoji": "💼",
+        "price_rub": 1_400_000,
+        "min_auction_rub": 1_400_000,
+        "limited": True,
+        "limit": 1,
+        "max_per_user": 1,
+        "rating": 420,
+        "job_id": "job_dealer",
+        "income_pct": 8.0,
+        "income_desc": "получает 8% от зарплаты смен работы «Дилер»",
+    },
+    # 6. Хакер — 5% от зарплаты смены
+    "biz_lim_hacker": {
+        "id": "biz_lim_hacker",
+        "name": "Дата-центр «Призрак»",
+        "emoji": "💻",
+        "price_rub": 1_800_000,
+        "min_auction_rub": 1_800_000,
+        "limited": True,
+        "limit": 1,
+        "max_per_user": 1,
+        "rating": 460,
+        "job_id": "job_hacker",
+        "income_pct": 5.0,
+        "income_desc": "получает 5% от зарплаты смен работы «Хакер»",
+    },
+    # 7. Банк — 2% при вложении, 3% при снятии, 10% в день от всех вкладов
     "biz_bank": {
         "id": "biz_bank",
         "name": "Центральный Банк",
@@ -383,9 +476,10 @@ BUSINESSES: Dict[str, dict] = {
         "limited": True,
         "limit": 1,
         "max_per_user": 1,
-        "rating": 300,
-        "income_desc": "получает долю от оборота банковских вкладов в казну",
+        "rating": 500,
+        "income_desc": "2% с вклада, 3% со снятия и 10% в день от всех вкладов",
     },
+    # 8. Казино — Блэкджек (5% при победе, 0% ничья, 100% проигрыш), Кости (10% от ставок)
     "biz_casino": {
         "id": "biz_casino",
         "name": "Гранд Казино",
@@ -395,11 +489,25 @@ BUSINESSES: Dict[str, dict] = {
         "limited": True,
         "limit": 1,
         "max_per_user": 1,
-        "rating": 500,
-        "income_desc": "получает долю от ставок игроков в казино в казну",
+        "rating": 550,
+        "income_desc": "БД: 5% при победе, 0% ничья, 100% проигрыш; Кости: 10% от ставок",
+    },
+    # 9. Маркет — 5% от суммы продажи лота
+    "biz_market": {
+        "id": "biz_market",
+        "name": "Городской Маркет",
+        "emoji": "🛍",
+        "price_rub": 1_000_000,
+        "min_auction_rub": 1_000_000,
+        "limited": True,
+        "limit": 1,
+        "max_per_user": 1,
+        "rating": 480,
+        "income_desc": "получает 5% от суммы каждой продажи лота на маркете",
     },
 }
 
+LIMITED_BIZ_IDS: List[str] = [bid for bid, b in BUSINESSES.items() if b.get("limited")]
 STOREFRONT_BIZ_IDS: List[str] = ["biz_kiosk", "biz_cafe", "biz_sto"]
 
 
@@ -455,7 +563,6 @@ class Database:
                 """
             )
 
-            # Безопасная миграция для существующих БД
             cur = await conn.execute("PRAGMA table_info(users)")
             cols = {row[1] for row in await cur.fetchall()}
             if "biz_levels_json" not in cols:
@@ -465,16 +572,22 @@ class Database:
                 """
                 CREATE TABLE IF NOT EXISTS biz_treasury (
                     biz_id TEXT PRIMARY KEY,
-                    balance_rub REAL DEFAULT 0.0
+                    balance_rub REAL DEFAULT 0.0,
+                    last_daily_ts REAL DEFAULT 0.0
                 )
                 """
             )
-            for bid, b in BUSINESSES.items():
-                if b.get("limited"):
-                    await conn.execute(
-                        "INSERT OR IGNORE INTO biz_treasury (biz_id, balance_rub) VALUES (?, 0.0)",
-                        (bid,),
-                    )
+            tcur = await conn.execute("PRAGMA table_info(biz_treasury)")
+            tcols = {row[1] for row in await tcur.fetchall()}
+            if "last_daily_ts" not in tcols:
+                await conn.execute("ALTER TABLE biz_treasury ADD COLUMN last_daily_ts REAL DEFAULT 0.0")
+
+            now = time.time()
+            for bid in LIMITED_BIZ_IDS:
+                await conn.execute(
+                    "INSERT OR IGNORE INTO biz_treasury (biz_id, balance_rub, last_daily_ts) VALUES (?, 0.0, ?)",
+                    (bid, now),
+                )
 
             await conn.execute(
                 """
@@ -711,6 +824,23 @@ class Database:
                 pts += int(BUSINESSES[bid].get("rating", 0)) * int(cnt)
         return pts
 
+    async def count_server_limited_biz(self, biz_id: str) -> int:
+        total = 0
+        for u in await self.get_all_users():
+            total += int((u.get("businesses") or {}).get(biz_id, 0))
+        async with aiosqlite.connect(self.db_path) as conn:
+            cur = await conn.execute(
+                """
+                SELECT COUNT(*) FROM auctions
+                WHERE item_id = ? AND status IN ('waiting_24h', 'bidding_30m', 'outbid_2m')
+                """,
+                (biz_id,),
+            )
+            row = await cur.fetchone()
+            if row:
+                total += int(row[0] or 0)
+        return total
+
     async def accrue_bank_interest(self, user_id: int) -> Tuple[int, float]:
         user = await self.get_user(user_id)
         if not user:
@@ -796,19 +926,16 @@ class Database:
         base_pay = random.uniform(float(job["pay_min"]), float(job["pay_max"]))
         mult = 1.0
 
-        # Бонус от крафт-предметов этой работы в инвентаре
         inv = dict(user["inventory"] or {})
-        for idx, r_name in enumerate(RARITIES_ORDER, 1):
+        for r_name in RARITIES_ORDER:
             cid = make_job_craft_id(job_id, r_name)
             if int(inv.get(cid, 0)) > 0:
                 mult = max(mult, float(RARITY_EFFECTS[r_name]["work_mult"]))
 
-        # Бонус от домов
         for hid, cnt in (user["houses"] or {}).items():
             if hid in HOUSES and int(cnt) > 0:
                 mult += (float(HOUSES[hid].get("work_bonus_pct", 0)) / 100.0) * int(cnt)
 
-        # Бонус от уровня
         lvl = int(user["level"])
         if lvl >= 20:
             mult += 0.25
@@ -839,6 +966,14 @@ class Database:
                 "inventory": inv,
             },
         )
+
+        # Отчисления в казну лимит-бизнесов 6 основных работ
+        for bid, b in BUSINESSES.items():
+            if b.get("limited") and b.get("job_id") == job_id:
+                pct = float(b.get("income_pct", 0.0))
+                if pct > 0:
+                    await self.add_biz_treasury(bid, round(final_pay * (pct / 100.0), 2))
+
         return (
             True,
             f"✅ Смена завершена! {job['emoji']} <b>{job['name']}</b>\n"
@@ -846,24 +981,67 @@ class Database:
             f"✨ Опыт: <b>+{xp_gain} XP</b>{drop_line}",
         )
 
-    async def distribute_limited_biz_profit(self, biz_id: str, amount_rub: float) -> None:
+    async def add_biz_treasury(self, biz_id: str, amount_rub: float) -> None:
         if biz_id not in BUSINESSES or not BUSINESSES[biz_id].get("limited"):
             return
-        share = round(float(amount_rub) * 0.05, 2)
-        if share <= 0:
+        amt = round(float(amount_rub), 2)
+        if amt <= 0:
             return
         async with aiosqlite.connect(self.db_path) as conn:
             await conn.execute(
-                "INSERT OR IGNORE INTO biz_treasury (biz_id, balance_rub) VALUES (?, 0.0)",
-                (biz_id,),
+                "INSERT OR IGNORE INTO biz_treasury (biz_id, balance_rub, last_daily_ts) VALUES (?, 0.0, ?)",
+                (biz_id, time.time()),
             )
             await conn.execute(
-                "UPDATE biz_treasury SET balance_rub = balance_rub + ? WHERE biz_id = ?",
-                (share, biz_id),
+                "UPDATE biz_treasury SET balance_rub = ROUND(balance_rub + ?, 2) WHERE biz_id = ?",
+                (amt, biz_id),
             )
             await conn.commit()
 
+    async def process_daily_bank_treasury(self) -> None:
+        """Раз в 24 часа начисляет в казну банка 10% от всех вкладов игроков."""
+        now = time.time()
+        day_sec = 24 * 3600
+        async with aiosqlite.connect(self.db_path) as conn:
+            conn.row_factory = aiosqlite.Row
+            cur = await conn.execute("SELECT balance_rub, last_daily_ts FROM biz_treasury WHERE biz_id = 'biz_bank'")
+            row = await cur.fetchone()
+        if not row:
+            return
+        last_daily = float(row["last_daily_ts"] or 0.0)
+        if last_daily <= 0:
+            async with aiosqlite.connect(self.db_path) as conn:
+                await conn.execute("UPDATE biz_treasury SET last_daily_ts = ? WHERE biz_id = 'biz_bank'", (now,))
+                await conn.commit()
+            return
+
+        days = int((now - last_daily) // day_sec)
+        if days <= 0:
+            return
+
+        users = await self.get_all_users()
+        total_deposits = sum(max(0.0, float(u.get("bank_rub") or 0.0)) for u in users)
+        per_day_inc = round(total_deposits * 0.10, 2)
+        total_inc = round(per_day_inc * days, 2)
+
+        async with aiosqlite.connect(self.db_path) as conn:
+            await conn.execute(
+                "UPDATE biz_treasury SET balance_rub = ROUND(balance_rub + ?, 2), last_daily_ts = ? WHERE biz_id = 'biz_bank'",
+                (total_inc, last_daily + days * day_sec),
+            )
+            await conn.commit()
+
+    async def distribute_limited_biz_profit(self, biz_id: str, amount_rub: float) -> None:
+        """Совместимый хелпер: по умолчанию 5% в казну лимит-бизнеса."""
+        if biz_id not in BUSINESSES or not BUSINESSES[biz_id].get("limited"):
+            return
+        share = round(float(amount_rub) * 0.05, 2)
+        if share > 0:
+            await self.add_biz_treasury(biz_id, share)
+
     async def get_biz_treasury(self, biz_id: str) -> float:
+        if biz_id == "biz_bank":
+            await self.process_daily_bank_treasury()
         async with aiosqlite.connect(self.db_path) as conn:
             cur = await conn.execute("SELECT balance_rub FROM biz_treasury WHERE biz_id = ?", (biz_id,))
             row = await cur.fetchone()
@@ -916,7 +1094,8 @@ class Database:
             return False, "❌ Недостаточно рублей для создания комнаты.", None
 
         await self.save_user_fields(creator_id, {"rub": round(float(user["rub"]) - bet_rub, 2)})
-        await self.distribute_limited_biz_profit("casino", bet_rub)
+        # 10% от ставки в казну казино
+        await self.add_biz_treasury("biz_casino", round(bet_rub * 0.10, 2))
         now = time.time()
         async with aiosqlite.connect(self.db_path) as conn:
             cur = await conn.execute(
@@ -949,7 +1128,8 @@ class Database:
             return False, f"❌ Нужно <b>{bet:,.0f} ₽</b> для входа."
 
         await self.save_user_fields(user_id, {"rub": round(float(user["rub"]) - bet, 2)})
-        await self.distribute_limited_biz_profit("casino", bet)
+        # 10% от ставки в казну казино
+        await self.add_biz_treasury("biz_casino", round(bet * 0.10, 2))
         players.append(user_id)
 
         async with aiosqlite.connect(self.db_path) as conn:
@@ -977,14 +1157,15 @@ class Database:
         rolls = {pid: random.randint(1, 6) + random.randint(1, 6) for pid in players}
         max_roll = max(rolls.values())
         winners = [pid for pid, val in rolls.items() if val == max_roll]
-        pot = round(float(room["bet_rub"]) * len(players), 2)
+        # 90% от всех ставок идёт в призовой банк (10% ушло в казну казино)
+        pot = round(float(room["bet_rub"]) * len(players) * 0.90, 2)
         prize_each = round(pot / len(winners), 2)
 
         async with aiosqlite.connect(self.db_path) as conn:
             await conn.execute("UPDATE dice_rooms SET status = 'finished' WHERE room_id = ?", (room_id,))
             await conn.commit()
 
-        lines = [f"🎲 <b>Итоги комнаты #{room_id}</b> (банк: <b>{pot:,.0f} ₽</b>):"]
+        lines = [f"🎲 <b>Итоги комнаты #{room_id}</b> (призовой банк: <b>{pot:,.0f} ₽</b>, 10% в казну казино):"]
         for pid in players:
             u = await self.get_user(pid)
             uname = u["full_name"] if u else f"ID {pid}"
@@ -999,7 +1180,7 @@ class Database:
         lines.append(f"\n🏆 Победитель(и): <b>{win_names}</b> — по <b>{prize_each:,.2f} ₽</b>!")
         return True, "\n".join(lines), players
 
-    # ================= РЫНОК (ДОМА, МАШИНЫ, РЕСУРСЫ, КРАФТ) =================
+    # ================= МАРКЕТ (ДОМА, МАШИНЫ, РЕСУРСЫ, КРАФТ) =================
 
     async def add_market_listing(self, seller_id: int, item_id: str, qty: int, price_rub: float) -> Tuple[bool, str]:
         if qty <= 0 or price_rub <= 0:
@@ -1035,7 +1216,7 @@ class Database:
             )
             lid = cur.lastrowid
             await conn.commit()
-        return True, f"✅ Лот <b>#{lid}</b> («<b>{item_name}</b>» x{qty} за <b>{price_rub:,.0f} ₽</b>) выставлен на рынок!"
+        return True, f"✅ Лот <b>#{lid}</b> («<b>{item_name}</b>» x{qty} за <b>{price_rub:,.0f} ₽</b>) выставлен на маркет!"
 
     async def buy_market_listing(self, buyer_id: int, listing_id: int) -> Tuple[bool, str]:
         async with aiosqlite.connect(self.db_path) as conn:
@@ -1069,6 +1250,9 @@ class Database:
             inv = dict(buyer.get("inventory") or {})
             inv[item_id] = int(inv.get(item_id, 0)) + qty
             await self.save_user_fields(buyer_id, {"rub": round(float(buyer["rub"]) - price, 2), "inventory": inv})
+
+        # 5% от суммы продажи лота — в казну лимит-бизнеса «Городской Маркет»
+        await self.add_biz_treasury("biz_market", round(price * 0.05, 2))
 
         seller = await self.get_user(seller_id)
         if seller:
@@ -1307,10 +1491,8 @@ class Database:
             sym = "₽" if curr == "RUB" else "$"
             return False, f"❌ Недостаточно средств (нужно <b>{bid_amount:,.2f} {sym}</b>).", None
 
-        # Списываем новую ставку
         await self.save_user_fields(bidder_id, {bal_field: round(float(bidder[bal_field]) - bid_amount, 2)})
 
-        # Возвращаем ставку предыдущему лидеру, если был
         prev_bidder_id = int(auc["highest_bidder_id"] or 0)
         if prev_bidder_id > 0 and cur_bid > 0:
             prev_u = await self.get_user(prev_bidder_id)
