@@ -1,6 +1,7 @@
 import asyncio
 import os
 import random
+import time as _t
 from aiohttp import web
 
 from aiogram import Bot, Dispatcher, F, Router
@@ -42,7 +43,7 @@ JOBS = {
             "ore_chance": 75,
             "ore_min": 2,
             "ore_max": 5,
-            "desc": "Старт для новичков (1 ур.). КД 20 сек, даёт руду и XP.",
+            "desc": "Старт для новичков (1 ур.). КД 20 сек, успех 95%, руда 75% (2–5 шт.), +35 XP.",
         },
         "⛏ Шахта": {
             "pool": "starter",
@@ -56,7 +57,7 @@ JOBS = {
             "ore_chance": 95,
             "ore_min": 3,
             "ore_max": 7,
-            "desc": "Добыча руды и оплата (2 ур.). КД 25 сек.",
+            "desc": "Добыча руды и оплата (2 ур.). КД 25 сек, успех 92%, руда 95% (3–7 шт.), +55 XP.",
         },
         "📦 Курьер": {
             "pool": "starter",
@@ -70,7 +71,7 @@ JOBS = {
             "ore_chance": 70,
             "ore_min": 2,
             "ore_max": 5,
-            "desc": "Развозка по городу (3 ур.). КД 30 сек.",
+            "desc": "Развозка по городу (3 ур.). КД 30 сек, успех 90%, руда 70% (2–5 шт.), +75 XP.",
         },
     },
     "Средние": {
@@ -86,7 +87,7 @@ JOBS = {
             "ore_chance": 0,
             "ore_min": 0,
             "ore_max": 0,
-            "desc": "Ремонт авто (4 ур.). КД 40 сек.",
+            "desc": "Ремонт авто (4 ур.). КД 40 сек, успех 86%, +110 XP.",
         },
         "💻 Фрилансер": {
             "pool": "work",
@@ -100,7 +101,7 @@ JOBS = {
             "ore_chance": 0,
             "ore_min": 0,
             "ore_max": 0,
-            "desc": "Заказы на удалёнке (6 ур.). КД 50 сек.",
+            "desc": "Заказы на удалёнке (6 ур.). КД 50 сек, успех 80%, +155 XP.",
         },
     },
     "Профи": {
@@ -116,7 +117,7 @@ JOBS = {
             "ore_chance": 0,
             "ore_min": 0,
             "ore_max": 0,
-            "desc": "Рынок и сделки (8 ур.). КД 65 сек.",
+            "desc": "Рынок и сделки (8 ур.). КД 65 сек, успех 72%, +210 XP.",
         },
         "🕵️ Хакер": {
             "pool": "work",
@@ -130,15 +131,17 @@ JOBS = {
             "ore_chance": 0,
             "ore_min": 0,
             "ore_max": 0,
-            "desc": "Топовая работа для 10 уровня. КД 90 сек.",
+            "desc": "Топовая работа для 10 уровня. КД 90 сек, успех 62%, +290 XP.",
         },
     },
 }
 
+# Стартовые бизнесы с лимитами владельцев + сохранение всех бизнесов из прошлого кода
 BUSINESSES = {
-    "☕ Кофейня": {"key": "coffee", "price": 15000, "hourly": 900, "currency": "rub", "limit": None},
-    "🚗 Автомойка": {"key": "carwash", "price": 50000, "hourly": 3200, "currency": "rub", "limit": None},
-    "🏨 Отель": {"key": "hotel", "price": 180000, "hourly": 12000, "currency": "rub", "limit": None},
+    "☕ Кофейня": {"key": "coffee", "price": 15000, "hourly": 900, "currency": "rub", "limit": 5},
+    "🚗 Автомойка": {"key": "carwash", "price": 50000, "hourly": 3200, "currency": "rub", "limit": 3},
+    "🏨 Отель": {"key": "hotel", "price": 180000, "hourly": 12000, "currency": "rub", "limit": 2},
+    "🏭 Завод": {"key": "factory", "price": 320000, "hourly": 21000, "currency": "rub", "limit": 2},
     "⛏ Лимитированный карьер": {"key": "lim_work", "price": 85, "hourly": 16000, "currency": "usd", "limit": 1},
     "🎰 Лимитированное казино": {"key": "lim_casino", "price": 100, "hourly": 25000, "currency": "usd", "limit": 1},
     "🏦 Лимитированный банк": {"key": "lim_bank", "price": 120, "hourly": 20000, "currency": "usd", "limit": 1},
@@ -147,6 +150,7 @@ BUSINESSES = {
 
 CRAFT_ORE_COST = 25
 
+# (rarity, chance_pct, cd_reduction, pay_mult, sell_price)
 CRAFT_RARITY_CHANCES = [
     ("Мифический", 0.01, 0.60, 2.0, 75000),
     ("Легендарный", 1.0, 0.45, 1.6, 22000),
@@ -207,6 +211,35 @@ JOB_CRAFT_ITEMS: dict[str, dict[str, str]] = {
     },
 }
 
+
+def build_item_catalog() -> list[dict]:
+    """Строит нумерованный каталог всех 35 предметов (ID 1..35) по работам и редкостям."""
+    rarities_asc = ["Обычный", "Редкий", "Эпический", "Легендарный", "Мифический"]
+    spec_map = {r: (ch, cd_r, mult, price) for r, ch, cd_r, mult, price in CRAFT_RARITY_CHANCES}
+    catalog: list[dict] = []
+    item_id = 1
+    for job_name, r_map in JOB_CRAFT_ITEMS.items():
+        for rar in rarities_asc:
+            ch, cd_r, mult, price = spec_map[rar]
+            catalog.append(
+                {
+                    "id": item_id,
+                    "name": r_map[rar],
+                    "rarity": rar,
+                    "job_name": job_name,
+                    "chance_pct": ch,
+                    "cd_reduction": cd_r,
+                    "pay_mult": mult,
+                    "sell_price": price,
+                }
+            )
+            item_id += 1
+    return catalog
+
+
+ITEM_CATALOG: list[dict] = build_item_catalog()
+ITEM_BY_ID: dict[int, dict] = {it["id"]: it for it in ITEM_CATALOG}
+
 STARS_PACKS = {
     "⭐ 50 Stars → 10 $": (50, 10),
     "⭐ 200 Stars → 50 $": (200, 50),
@@ -214,9 +247,9 @@ STARS_PACKS = {
 }
 
 USD_SHOP = {
-    "⚡ +50 начальной стамины — 2 $": ("starter_energy", 2),
-    "🔋 +50 стамины работ — 2 $": ("work_energy", 2),
-    "💵 Обменять 10 $ → 40 000 ₽": ("exchange", 10),
+    "⚡ +50 нач. стам. — 2 $": ("starter_energy", 2),
+    "🔋 +50 стам. работ — 2 $": ("work_energy", 2),
+    "💵 10 $ → 40 000 ₽": ("exchange", 10),
 }
 
 
@@ -234,6 +267,8 @@ class BotStates(StatesGroup):
     waiting_item_equip_id = State()
     waiting_market_sell = State()
     waiting_market_buy_id = State()
+    waiting_admin_self_item = State()
+    waiting_admin_other_grant = State()
 
 
 router = Router()
@@ -241,8 +276,9 @@ router = Router()
 
 def persistent_menu_kb(user_id: int) -> ReplyKeyboardMarkup:
     rows = [
-        ["👤 Профиль", "🛒 Рынок", "💼 Работы"],
-        ["🎰 Казино", "💵 Магазин $", "📖 Гайды"],
+        ["💼 Работы", "🛒 Рынок"],
+        ["💵 Магазин $", "🎰 Казино", "📖 Гайды"],
+        ["👤 Профиль"],
     ]
     if user_id == ADMIN_ID:
         rows.append(["🛠 Админка"])
@@ -266,6 +302,17 @@ def find_job(name: str):
         if name in jobs:
             return cat, jobs[name]
     return None, None
+
+
+def fmt_item_bonuses(cd_reduction: float, pay_mult: float) -> str:
+    cd_pct = int(round(float(cd_reduction or 0.0) * 100))
+    pay_bonus_pct = int(round((float(pay_mult or 1.0) - 1.0) * 100))
+    parts = [f"-{cd_pct}% КД"]
+    if pay_bonus_pct > 0:
+        parts.append(f"+{pay_bonus_pct}% к выплате (x{float(pay_mult):g})")
+    else:
+        parts.append("+0% к выплате (x1)")
+    return ", ".join(parts)
 
 
 def draw_card() -> tuple[str, int]:
@@ -314,7 +361,7 @@ async def cmd_start(message: Message, state: FSMContext):
     xp_line = (
         f"⭐ Уровень: <b>{u['level']}/{db.MAX_LEVEL}</b> (МАКС)"
         if u["level"] >= db.MAX_LEVEL
-        else f"⭐ Уровень: <b>{u['level']}/{db.MAX_LEVEL}</b> (опыт: {u['xp_in_level']}/{u['xp_need']} XP)"
+        else f"⭐ Уровень: <b>{u['level']}/{db.MAX_LEVEL}</b> ({u['xp_in_level']}/{u['xp_need']} XP)"
     )
     text = (
         f"👋 Привет, <b>{u['nickname']}</b>!\n"
@@ -328,9 +375,9 @@ async def cmd_start(message: Message, state: FSMContext):
         text,
         reply_markup=ikb(
             [
-                [("👤 Профиль", "nav_profile"), ("💼 Работы", "nav_works")],
-                [("🎰 Казино", "nav_casino"), ("🛒 Рынок", "nav_market")],
-                [("💵 Магазин $", "nav_shop"), ("📖 Гайды", "nav_guides")],
+                [("💼 Работы", "nav_works"), ("🛒 Рынок", "nav_market")],
+                [("💵 Магазин $", "nav_shop"), ("🎰 Казино", "nav_casino")],
+                [("📖 Гайды", "nav_guides"), ("👤 Профиль", "nav_profile")],
             ]
         ),
     )
@@ -362,7 +409,7 @@ def build_profile_view(user_id: int, first_name: str = "Игрок") -> tuple[st
         f"⚡ Нач. стамина: <b>{u['starter_stamina']}/{u['max_starter_stamina']}</b>\n"
         f"🔋 Стамина работ: <b>{u['work_stamina']}/{u['max_work_stamina']}</b>\n"
         f"🔥 Серия бонусов: <b>{u['daily_streak']} дн.</b>\n\n"
-        f"🎒 Предметов: <b>{len(inv)}</b> | Экипировано бонусов: <b>{len(eq_items)}</b>\n"
+        f"🎒 Предметов: <b>{len(inv)}</b> | Экипировано: <b>{len(eq_items)}</b>\n"
         f"🏢 Бизнесов: <b>{len(bizes)}</b> (в кассе: <b>{biz_cash:,} ₽</b>)"
     )
     markup = ikb(
@@ -396,32 +443,27 @@ async def inv_cb(callback: CallbackQuery):
     eq = db.get_all_equipped_items(callback.from_user.id)
     eq_txt = ""
     if eq:
-        eq_lines = []
-        for x in eq:
-            cd_p = int(round((x["cd_reduction"] or 0.0) * 100))
-            m = float(x["pay_mult"] or 1.0)
-            b_str = f"-{cd_p}% КД" + (f", x{m:g} прибыль" if m > 1.0 else "")
-            eq_lines.append(f"• <b>{x['job_name']}</b>: {x['item_name']} ({x['rarity']}) [{b_str}]")
+        eq_lines = [
+            f"• <b>{x['job_name']}</b>: {x['item_name']} ({x['rarity']}) [{fmt_item_bonuses(x['cd_reduction'], x['pay_mult'])}]"
+            for x in eq
+        ]
         eq_txt = "🛡 <b>Экипировано на работах:</b>\n" + "\n".join(eq_lines) + "\n\n"
 
     if not inv:
         inv_txt = "🎒 Инвентарь пуст."
     else:
-        lines = []
-        for i in inv[:20]:
-            cd_p = int(round((i["cd_reduction"] or 0.0) * 100))
-            m = float(i["pay_mult"] or 1.0)
-            b_str = f"-{cd_p}% КД" + (f", x{m:g} прибыль" if m > 1.0 else "")
-            lines.append(
-                f"• ID <code>{i['id']}</code> | <b>{i['name']}</b> ({i['rarity']}) → <i>{i['job_name']}</i> [{b_str}] | прод. {i['sell_price']:,} ₽"
-            )
+        lines = [
+            f"• ID <code>{i['id']}</code> | <b>{i['name']}</b> ({i['rarity']}) → <i>{i['job_name']}</i> "
+            f"[{fmt_item_bonuses(i['cd_reduction'], i['pay_mult'])}] | прод. {i['sell_price']:,} ₽"
+            for i in inv[:20]
+        ]
         inv_txt = "🎒 <b>Твой инвентарь:</b>\n\n" + "\n".join(lines)
 
     await callback.message.answer(
         eq_txt + inv_txt,
         reply_markup=ikb(
             [
-                [("🛡 Экипировать предмет", "act_equip_item"), ("🛒 Рынок", "nav_market")],
+                [("🛡 Экипировать", "act_equip_item"), ("🛒 Рынок", "nav_market")],
                 [("👤 Профиль", "nav_profile")],
             ]
         ),
@@ -456,9 +498,6 @@ async def equip_item_finish(message: Message, state: FSMContext):
 @router.callback_query(F.data == "act_daily")
 async def daily_cb(callback: CallbackQuery):
     u = db.get_user(callback.from_user.id)
-    now = asyncio.get_running_loop().time()
-    # Используем timestamp из БД
-    import time as _t
     real_now = _t.time()
     diff = real_now - (u["last_daily_ts"] or 0)
     if u["last_daily_ts"] and diff < 86400:
@@ -479,7 +518,6 @@ async def daily_cb(callback: CallbackQuery):
 
 @router.callback_query(F.data == "act_nick")
 async def nick_cb(callback: CallbackQuery, state: FSMContext):
-    import time as _t
     u = db.get_user(callback.from_user.id)
     diff = _t.time() - (u["last_nick_ts"] or 0)
     if u["last_nick_ts"] > 0 and diff < 15 * 86400:
@@ -493,7 +531,6 @@ async def nick_cb(callback: CallbackQuery, state: FSMContext):
 
 @router.message(BotStates.waiting_nick)
 async def nick_finish(message: Message, state: FSMContext):
-    import time as _t
     nick = (message.text or "").strip()[:20]
     if len(nick) < 2:
         await message.answer("Ник слишком короткий.")
@@ -511,15 +548,16 @@ def build_biz_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
     buttons: list[list[tuple[str, str]]] = [[("💰 Снять кассу", "biz_collect")]]
     for title, b in BUSINESSES.items():
         cur = "₽" if b["currency"] == "rub" else "$"
-        lim = f" [{db.count_business_owners(b['key'])}/{b['limit']}]" if b["limit"] else ""
+        owners = db.count_business_owners(b["key"])
+        lim = f" [{owners}/{b['limit']}]" if b["limit"] else ""
         lines.append(f"• <b>{title}</b>{lim} — {b['price']:,} {cur} | +{b['hourly']:,} ₽/ч")
-        buttons.append([(f"{title} ({b['price']:,} {cur})", f"biz_buy:{b['key']}")])
+        buttons.append([(f"{title}{lim}", f"biz_buy:{b['key']}")])
     buttons.append([("👤 Профиль", "nav_profile")])
 
     text = (
         f"🏢 <b>Бизнесы</b>\n"
         f"Твоих бизнесов: <b>{len(bizes)}</b> | В кассе: <b>{total_accrued:,} ₽</b>\n"
-        f"<i>⛏ Лимитированный карьер получает доход с активности на работах.</i>\n\n"
+        f"<i>Лимитированные бизнесы за $ получают часть оборота (работы, казино, банк, рынок).</i>\n\n"
         + "\n".join(lines)
     )
     return text, ikb(buttons)
@@ -663,7 +701,7 @@ def build_market_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
     )
     markup = ikb(
         [
-            [("💰 Продать скупщику", "mkt_npc_sell"), ("📤 Выставить", "mkt_list")],
+            [("💰 Скупщику", "mkt_npc_sell"), ("📤 Выставить", "mkt_list")],
             [("🛍 Купить лот", "mkt_buy"), ("🎒 Инвентарь", "nav_inv")],
         ]
     )
@@ -766,8 +804,8 @@ def build_works_menu(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
     )
     markup = ikb(
         [
-            [("🟢 Начальные", "w_cat:Начальные"), ("🟡 Средние", "w_cat:Средние"), ("🔴 Профи", "w_cat:Профи")],
-            [(f"🔨 Крафт ({CRAFT_ORE_COST} руды)", "nav_craft")],
+            [("🟢 Начальные", "w_cat:Начальные"), ("🟡 Средние", "w_cat:Средние")],
+            [("🔴 Профи", "w_cat:Профи"), (f"🔨 Крафт ({CRAFT_ORE_COST} руды)", "nav_craft")],
         ]
     )
     return txt, markup
@@ -806,7 +844,7 @@ async def works_cat_cb(callback: CallbackQuery):
         rows.append([(f"{j_name} ({lock})", f"w_card:{j_name}")])
     rows.append([(f"🔨 Крафт ({CRAFT_ORE_COST} руды)", "nav_craft"), ("⬅️ Назад", "nav_works")])
     await callback.message.answer(
-        f"💼 <b>{cat} работы</b> (твой уровень: <b>{u['level']}</b>)\n\n" + "\n".join(lines),
+        f"💼 <b>{cat} работы</b> (уровень: <b>{u['level']}</b>)\n\n" + "\n".join(lines),
         reply_markup=ikb(rows),
     )
     await callback.answer()
@@ -832,11 +870,11 @@ def build_job_card(user_id: int, job_name: str) -> tuple[str, InlineKeyboardMark
     ore_line = (
         f"🪨 Руда: шанс <b>{info['ore_chance']}%</b> (+{info['ore_min']}–{info['ore_max']} шт.)\n"
         if info["ore_chance"] > 0
-        else ""
+        else "🪨 Руда: <b>0%</b> (не добывается)\n"
     )
     cd_line = f"⏳ Осталось КД: <b>{cd_left} сек.</b>" if cd_left > 0 else f"⏱ Кулдаун: <b>{eff_cd} сек.</b> (база {info['cd']}с)"
     eq_line = (
-        f"🛡 Предмет: <b>{eq['item_name']}</b> ({eq['rarity']}) — -{int(round(cd_red*100))}% КД, x{pay_mult:g} прибыль\n"
+        f"🛡 Предмет: <b>{eq['item_name']}</b> ({eq['rarity']}) — {fmt_item_bonuses(cd_red, pay_mult)}\n"
         if eq
         else "🛡 Предмет на работу: <i>не экипирован</i>\n"
     )
@@ -907,7 +945,8 @@ async def do_work_cb(callback: CallbackQuery):
         pay = int(round(base_pay * pay_mult))
         db.add_balance(callback.from_user.id, rub=pay)
         db.credit_limited_business("lim_work", max(10, pay // 20))
-        mult_note = f" (x{pay_mult:g})" if pay_mult > 1.0 else ""
+        pay_bonus_pct = int(round((pay_mult - 1.0) * 100))
+        mult_note = f" (+{pay_bonus_pct}%)" if pay_bonus_pct > 0 else ""
         lines.append(f"✅ Оплата: <b>+{pay:,} ₽</b>{mult_note}")
     else:
         lines.append("❌ Основную оплату получить не удалось.")
@@ -936,8 +975,8 @@ async def do_work_cb(callback: CallbackQuery):
         txt,
         reply_markup=ikb(
             [
-                [("🔄 Открыть карточку", f"w_card:{j_name}")],
-                [("⬅️ Назад к списку", f"w_cat:{cat}"), ("💼 К работам", "nav_works")],
+                [("🔄 Карточка", f"w_card:{j_name}"), ("⬅️ Список", f"w_cat:{cat}")],
+                [("💼 К работам", "nav_works")],
             ]
         ),
     )
@@ -948,16 +987,19 @@ async def do_work_cb(callback: CallbackQuery):
 def build_craft_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
     ore = db.get_resource(user_id, "ore")
     chances_lines = []
-    for rarity, chance, cd_red, mult, _ in CRAFT_RARITY_CHANCES:
+    for rarity, chance, cd_red, mult, sell_price in CRAFT_RARITY_CHANCES:
         cd_p = int(round(cd_red * 100))
-        bonus_str = f"-{cd_p}% КД" + (f" + x{mult:g} прибыль" if mult > 1.0 else " (только КД)")
-        chances_lines.append(f"• <b>{rarity}</b> ({chance:g}%): {bonus_str}")
-    chances_lines.append("• <i>Остальные 38.99%: ничего не падает, руда сгорает.</i>")
+        pay_p = int(round((mult - 1.0) * 100))
+        bonus_str = f"-{cd_p}% КД, +{pay_p}% выплата (x{mult:g})" if pay_p > 0 else f"-{cd_p}% КД, +0% выплата (x1)"
+        chances_lines.append(
+            f"• <b>{rarity}</b> — шанс <b>{chance:g}%</b> | {bonus_str} | скупщик: {sell_price:,} ₽"
+        )
+    chances_lines.append("• <b>Пусто / сгорание руды</b> — шанс <b>38.99%</b> (предмет не падает, руда сгорает)")
 
     txt = (
         f"🔨 <b>Крафт предметов на работы</b>\n"
         f"Стоимость попытки: <b>{CRAFT_ORE_COST} 🪨 руды</b> (у тебя <b>{ore}</b>)\n"
-        f"На каждую из 7 работ есть свой предмет каждой из 5 редкостей.\n\n"
+        f"Всего в пуле <b>35 предметов</b> (7 работ × 5 редкостей).\n\n"
         + "\n".join(chances_lines)
     )
     markup = ikb(
@@ -993,8 +1035,7 @@ async def do_craft_cb(callback: CallbackQuery):
             f"🪨 Осталось руды: <b>{ore_left}</b>",
             reply_markup=ikb(
                 [
-                    [(f"⚒ Попробовать снова ({CRAFT_ORE_COST} руды)", "craft_do")],
-                    [("💼 К работам", "nav_works")],
+                    [(f"⚒ Ещё ({CRAFT_ORE_COST} руды)", "craft_do"), ("💼 К работам", "nav_works")],
                 ]
             ),
         )
@@ -1005,12 +1046,10 @@ async def do_craft_cb(callback: CallbackQuery):
     db.add_item(callback.from_user.id, item_name, rarity, sell_price, job_name, cd_red, pay_mult)
     db.add_xp(callback.from_user.id, 60)
 
-    cd_p = int(round(cd_red * 100))
-    bonus_txt = f"-{cd_p}% КД" + (f" и x{pay_mult:g} прибыль" if pay_mult > 1.0 else " (без множителя прибыли)")
     await callback.message.answer(
         f"🎉 Выпал предмет: <b>{item_name}</b> (<b>{rarity}</b>)\n"
         f"💼 Для работы: <b>{job_name}</b>\n"
-        f"⚡ Бонус: <b>{bonus_txt}</b>\n"
+        f"⚡ Бонус: <b>{fmt_item_bonuses(cd_red, pay_mult)}</b>\n"
         f"💵 Продажа скупщику: <b>{sell_price:,} ₽</b> | +60 XP\n"
         f"🪨 Осталось руды: <b>{ore_left}</b>\n\n"
         f"Надень его в <b>Инвентаре</b>, чтобы бонус заработал!",
@@ -1031,9 +1070,9 @@ def build_casino_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
         f"🎰 <b>Казино</b>\n"
         f"💰 Баланс: <b>{u['rub']:,} ₽</b>\n\n"
         f"• <b>🎲 Кости</b> — PvP-комнаты от 2 до 5 игроков.\n"
-        f"• <b>🃏 Блэкджек</b> — игра против дилера."
+        f"• <b>🃏 Блэкджек</b> — игра против дилера (блэкджек 21 платит x2.5, победа x2, ничья x1)."
     )
-    markup = ikb([[("🎲 Кости (2–5 игроков)", "nav_dice"), ("🃏 Блэкджек", "nav_bj")]])
+    markup = ikb([[("🎲 Кости (2–5)", "nav_dice"), ("🃏 Блэкджек", "nav_bj")]])
     return txt, markup
 
 
@@ -1066,8 +1105,8 @@ def build_dice_rooms_view() -> tuple[str, InlineKeyboardMarkup]:
     txt = f"🎲 <b>Кости (от 2 до 5 игроков в комнате)</b>\n\n{rooms_txt}"
     markup = ikb(
         [
-            [("➕ Создать комнату", "dice_create"), ("🎯 Войти по ID", "dice_join")],
-            [("🔄 Обновить список", "nav_dice"), ("🎰 В казино", "nav_casino")],
+            [("➕ Создать", "dice_create"), ("🎯 Войти по ID", "dice_join")],
+            [("🔄 Обновить", "nav_dice"), ("🎰 В казино", "nav_casino")],
         ]
     )
     return txt, markup
@@ -1132,7 +1171,7 @@ async def dice_create_finish(message: Message, state: FSMContext):
         f"Ставка: <b>{bet:,} ₽</b> | Игроков: <b>1/{max_p}</b>.",
         reply_markup=ikb(
             [
-                [("🎲 Бросить кости", f"dice_roll:{room_id}"), ("🔄 Обновить", f"dice_view:{room_id}")],
+                [("🎲 Бросить", f"dice_roll:{room_id}"), ("🔄 Обновить", f"dice_view:{room_id}")],
                 [("🎲 К комнатам", "nav_dice")],
             ]
         ),
@@ -1162,7 +1201,7 @@ async def dice_join_finish(message: Message, state: FSMContext):
         await state.clear()
         await message.answer(
             f"Ты уже в комнате <code>#{room_id}</code>.",
-            reply_markup=ikb([[("🎲 Бросить кости", f"dice_roll:{room_id}")]]),
+            reply_markup=ikb([[("🎲 Бросить", f"dice_roll:{room_id}")]]),
         )
         return
     if len(players) >= room["max_players"]:
@@ -1186,7 +1225,7 @@ async def dice_join_finish(message: Message, state: FSMContext):
         f"✅ Ты вошёл в комнату <code>#{room_id}</code> ({len(updated)}/{room['max_players']} игроков, ставка {room['bet']:,} ₽).",
         reply_markup=ikb(
             [
-                [("🎲 Бросить кости", f"dice_roll:{room_id}"), ("🔄 Обновить", f"dice_view:{room_id}")],
+                [("🎲 Бросить", f"dice_roll:{room_id}"), ("🔄 Обновить", f"dice_view:{room_id}")],
                 [("🎲 К комнатам", "nav_dice")],
             ]
         ),
@@ -1207,7 +1246,7 @@ async def finish_dice_room_if_ready(bot: Bot, chat_id: int, room_id: int):
             f"🎲 Комната <code>#{room_id}</code> ({len(players)}/{room['max_players']} игроков):\n{status_lines}",
             reply_markup=ikb(
                 [
-                    [("🎲 Бросить кости", f"dice_roll:{room_id}"), ("🔄 Обновить", f"dice_view:{room_id}")],
+                    [("🎲 Бросить", f"dice_roll:{room_id}"), ("🔄 Обновить", f"dice_view:{room_id}")],
                     [("🎲 К комнатам", "nav_dice")],
                 ]
             ),
@@ -1223,6 +1262,7 @@ async def finish_dice_room_if_ready(bot: Bot, chat_id: int, room_id: int):
     if len(winners) == 1:
         w = winners[0]
         db.add_balance(w["user_id"], rub=pot)
+        db.credit_limited_business("lim_casino", max(10, pot // 25))
         outcome = f"🏆 Победил <b>{w['nickname']}</b> и забрал банк <b>{pot:,} ₽</b>!"
     else:
         share = pot // len(winners)
@@ -1254,7 +1294,7 @@ async def dice_view_cb(callback: CallbackQuery):
         f"🎲 Комната <code>#{room_id}</code> ({len(players)}/{room['max_players']} игроков):\n{status_lines}",
         reply_markup=ikb(
             [
-                [("🎲 Бросить кости", f"dice_roll:{room_id}"), ("🔄 Обновить", f"dice_view:{room_id}")],
+                [("🎲 Бросить", f"dice_roll:{room_id}"), ("🔄 Обновить", f"dice_view:{room_id}")],
                 [("🎲 К комнатам", "nav_dice")],
             ]
         ),
@@ -1345,7 +1385,7 @@ async def bj_deal(message: Message, state: FSMContext):
         f"Дилер: {fmt_cards([dealer[0]])} [?]\n"
         f"Твои карты: {fmt_cards(player)} = <b>{p_score}</b>\n\n"
         f"Введи <code>1</code> (взять карту) или <code>2</code> (хватит) либо нажми кнопку:",
-        reply_markup=ikb([[("➕ Взять карту (1)", "bj_hit"), ("✋ Хватит (2)", "bj_stand")]]),
+        reply_markup=ikb([[("➕ Карта (1)", "bj_hit"), ("✋ Хватит (2)", "bj_stand")]]),
     )
 
 
@@ -1376,7 +1416,7 @@ async def perform_bj_hit(user_id: int, chat_id: int, bot: Bot, state: FSMContext
         chat_id,
         f"🃏 Твои карты: {fmt_cards(player)} = <b>{p_score}</b>\nДилер: {fmt_cards([dealer[0]])} [?]\n"
         f"Введи <code>1</code> — взять карту или <code>2</code> — хватит:",
-        reply_markup=ikb([[("➕ Взять карту (1)", "bj_hit"), ("✋ Хватит (2)", "bj_stand")]]),
+        reply_markup=ikb([[("➕ Карта (1)", "bj_hit"), ("✋ Хватит (2)", "bj_stand")]]),
     )
 
 
@@ -1425,7 +1465,7 @@ async def bj_turn_text(message: Message, state: FSMContext):
     else:
         await message.answer(
             "Введи <code>1</code> (взять карту) или <code>2</code> (хватит) либо нажми кнопку:",
-            reply_markup=ikb([[("➕ Взять карту (1)", "bj_hit"), ("✋ Хватит (2)", "bj_stand")]]),
+            reply_markup=ikb([[("➕ Карта (1)", "bj_hit"), ("✋ Хватит (2)", "bj_stand")]]),
         )
 
 
@@ -1448,12 +1488,15 @@ def build_shop_view(user_id: int) -> tuple[str, InlineKeyboardMarkup]:
         f"💵 <b>Магазин за доллары</b>\n"
         f"У тебя: <b>{u['usd']:,} $</b> | <b>{u['rub']:,} ₽</b>\n"
         f"⚡ Нач. стамина: <b>{u['starter_stamina']}/{u['max_starter_stamina']}</b> | "
-        f"🔋 Стамина работ: <b>{u['work_stamina']}/{u['max_work_stamina']}</b>"
+        f"🔋 Стамина работ: <b>{u['work_stamina']}/{u['max_work_stamina']}</b>\n\n"
+        f"• +50 нач. стамины — <b>2 $</b>\n"
+        f"• +50 стамины работ — <b>2 $</b>\n"
+        f"• Обмен <b>10 $</b> → <b>40 000 ₽</b>"
     )
     rows: list[list[tuple[str, str]]] = [
-        [(label, f"usd_buy:{key}") for label, (key, _) in USD_SHOP.items()],
-        [("⭐ Купить $ за Stars", "nav_stars")],
+        [(label, f"usd_buy:{key}")] for label, (key, _) in USD_SHOP.items()
     ]
+    rows.append([("⭐ Купить $ за Stars", "nav_stars")])
     return txt, ikb(rows)
 
 
@@ -1542,44 +1585,80 @@ async def on_payment(message: Message):
         await message.answer(f"🎉 Оплата прошла! Начислено <b>+{dollars} $</b>.")
 
 
-# ================== ГАЙДЫ ==================
+# ================== ПОЛНЫЙ ГАЙД ПО ВСЕЙ ИГРЕ ==================
 GUIDES_TEXT = (
-    "📖 <b>Гайд по механикам</b>\n\n"
-    "• <b>Уровни (1–10):</b> растут за работы и крафт. Каждая работа требует свой уровень.\n"
-    "• <b>Работы:</b> есть КД и две шкалы стамины (начальная — для начальных работ и руды; "
-    "основная — для средних и профи).\n"
-    f"• <b>Крафт ({CRAFT_ORE_COST} руды):</b> 5 редкостей под каждую работу. Мифический (0.01%) даёт -60% КД и x2 прибыль, "
-    "Обычный (40%) — только -10% КД, остаток (38.99%) — руда сгорает.\n"
-    "• <b>Бизнесы:</b> вход через <b>Профиль</b>. Включают лимитированные карьер, казино, банк и маркет.\n"
-    "• <b>Казино:</b> <b>Кости</b> (2–5 игроков) и <b>Блэкджек</b> (ход кнопкой или числом <code>1</code> / <code>2</code>)."
+    "📖 <b>Полный гайд по игре (всё до деталей и %)</b>\n\n"
+    "1️⃣ <b>Уровни (1–10) и опыт (XP):</b>\n"
+    "• Пороги XP: 1 ур. = 0, 2 = 120, 3 = 320, 4 = 620, 5 = 1050, 6 = 1650, 7 = 2450, 8 = 3500, 9 = 4850, 10 = 6500 XP.\n"
+    "• XP начисляется за каждую работу и за крафт (+60 XP).\n\n"
+    "2️⃣ <b>Стамина и регенерация:</b>\n"
+    "• Восстанавливается <b>+1 ед. каждые 120 сек. (2 мин.)</b> по обеим шкалам, пока не достигнут максимум (100/100).\n"
+    "• <b>Начальная стамина</b> тратится на начальных работах и добывает руду.\n"
+    "• <b>Стамина работ</b> тратится на средних и профи-работах.\n\n"
+    "3️⃣ <b>Все работы и точные шансы:</b>\n"
+    "• 🧹 <b>Уборщик</b> (1 ур.): КД 20с, стам. 5, оплата 180–320 ₽, успех <b>95%</b>, руда <b>75%</b> (2–5 шт.), +35 XP.\n"
+    "• ⛏ <b>Шахта</b> (2 ур.): КД 25с, стам. 7, оплата 260–480 ₽, успех <b>92%</b>, руда <b>95%</b> (3–7 шт.), +55 XP.\n"
+    "• 📦 <b>Курьер</b> (3 ур.): КД 30с, стам. 9, оплата 420–750 ₽, успех <b>90%</b>, руда <b>70%</b> (2–5 шт.), +75 XP.\n"
+    "• 🔧 <b>Автомеханик</b> (4 ур.): КД 40с, стам. 12, оплата 950–1700 ₽, успех <b>86%</b>, +110 XP.\n"
+    "• 💻 <b>Фрилансер</b> (6 ур.): КД 50с, стам. 16, оплата 1600–2800 ₽, успех <b>80%</b>, +155 XP.\n"
+    "• 📈 <b>Трейдер</b> (8 ур.): КД 65с, стам. 22, оплата 3200–6000 ₽, успех <b>72%</b>, +210 XP.\n"
+    "• 🕵️ <b>Хакер</b> (10 ур.): КД 90с, стам. 30, оплата 6000–11500 ₽, успех <b>62%</b>, +290 XP.\n\n"
+    f"4️⃣ <b>Крафт ({CRAFT_ORE_COST} руды) и редкости (35 предметов):</b>\n"
+    "• <b>Мифический</b> — шанс <b>0.01%</b> | <b>-60% КД</b>, <b>+100% к выплате (x2)</b> | скупщик: 75 000 ₽.\n"
+    "• <b>Легендарный</b> — шанс <b>1%</b> | <b>-45% КД</b>, <b>+60% к выплате (x1.6)</b> | скупщик: 22 000 ₽.\n"
+    "• <b>Эпический</b> — шанс <b>5%</b> | <b>-30% КД</b>, <b>+35% к выплате (x1.35)</b> | скупщик: 8 500 ₽.\n"
+    "• <b>Редкий</b> — шанс <b>15%</b> | <b>-20% КД</b>, <b>+15% к выплате (x1.15)</b> | скупщик: 3 500 ₽.\n"
+    "• <b>Обычный</b> — шанс <b>40%</b> | <b>-10% КД</b>, <b>+0% к выплате (x1)</b> | скупщик: 1 200 ₽.\n"
+    "• <b>Неудача (сгорание руды)</b> — шанс <b>38.99%</b> (100% - 61.01%).\n"
+    "• Предмет работает после надевания в <b>Профиль → Инвентарь</b>. Более редкий надетый предмет нельзя заменить более слабым.\n\n"
+    "5️⃣ <b>Бизнесы, Банк, Рынок и Казино:</b>\n"
+    "• <b>Бизнесы:</b> кофейня [лимит 5], автомойка [лимит 3], отель [лимит 2], завод [лимит 2] за ₽ + лимитированные карьер, казино, банк и маркет [лимит 1] за $.\n"
+    "• <b>Банк:</b> <b>+3% каждые 24 часа</b>; комиссия ввода <b>5%</b>, вывода <b>2%</b>.\n"
+    "• <b>Рынок:</b> комиссия продажи <b>5%</b> (мин. лот 100 ₽); можно продать скупщику или выставить игрокам.\n"
+    "• <b>Казино:</b> <b>Кости</b> (2–5 игроков, старший бросок забирает банк) и <b>Блэкджек</b> (21 = x2.5, победа = x2, ничья = x1, ход кнопкой или <code>1</code>/<code>2</code>)."
 )
 
 
 @router.message(F.text == "📖 Гайды")
 async def guides_msg(message: Message, state: FSMContext):
     await state.clear()
-    await message.answer(GUIDES_TEXT, reply_markup=ikb([[("👤 Профиль", "nav_profile"), ("💼 Работы", "nav_works")]]))
+    await message.answer(GUIDES_TEXT, reply_markup=ikb([[("💼 Работы", "nav_works"), ("👤 Профиль", "nav_profile")]]))
 
 
 @router.callback_query(F.data == "nav_guides")
 async def guides_cb(callback: CallbackQuery):
-    await callback.message.answer(GUIDES_TEXT, reply_markup=ikb([[("👤 Профиль", "nav_profile"), ("💼 Работы", "nav_works")]]))
+    await callback.message.answer(GUIDES_TEXT, reply_markup=ikb([[("💼 Работы", "nav_works"), ("👤 Профиль", "nav_profile")]]))
     await callback.answer()
 
 
-# ================== АДМИН-ПАНЕЛЬ ==================
+# ================== УЛУЧШЕННАЯ АДМИН-ПАНЕЛЬ ==================
+def build_items_reference_text() -> str:
+    lines = ["📦 <b>Справочник ID всех предметов (1–35):</b>"]
+    for it in ITEM_CATALOG:
+        pay_p = int(round((it["pay_mult"] - 1.0) * 100))
+        cd_p = int(round(it["cd_reduction"] * 100))
+        lines.append(
+            f"<code>{it['id']:2d}</code> | <b>{it['name']}</b> ({it['rarity']}) — {it['job_name']} | -{cd_p}% КД, +{pay_p}% выплата"
+        )
+    return "\n".join(lines)
+
+
 def build_admin_view() -> tuple[str, InlineKeyboardMarkup]:
     users, total_rub, total_usd = db.get_stats()
     txt = (
         f"🛠 <b>Админ-панель</b>\n\n"
         f"👥 Игроков: <b>{users}</b>\n"
         f"💰 Рублей: <b>{total_rub:,} ₽</b>\n"
-        f"💵 Долларов: <b>{total_usd:,} $</b>"
+        f"💵 Долларов: <b>{total_usd:,} $</b>\n\n"
+        f"Выдача себе и другому игроку по ID ресурсов или ID предмета (<code>1–35</code>)."
     )
     markup = ikb(
         [
-            [("+100 000 ₽", "adm:rub"), ("+100 $", "adm:usd"), ("+100 руды", "adm:ore")],
-            [("+1 500 XP", "adm:xp"), ("Фулл стамина", "adm:stam"), ("Сброс КД/таймеров", "adm:reset")],
+            [("+100 000 ₽ себе", "adm:rub"), ("+100 $ себе", "adm:usd")],
+            [("+100 руды себе", "adm:ore"), ("+1 500 XP себе", "adm:xp")],
+            [("⚡ Фулл стам. себе", "adm:stam"), ("🔄 Сброс КД себе", "adm:reset")],
+            [("🎒 Выдать предмет себе", "adm_self_item"), ("📋 Список ID (1–35)", "adm_items_list")],
+            [("🎁 Выдать другому игроку", "adm_other_grant")],
         ]
     )
     return txt, markup
@@ -1596,46 +1675,185 @@ async def admin_msg(message: Message, state: FSMContext):
 
 
 @router.callback_query(F.data.startswith("adm:"))
-async def admin_cb(callback: CallbackQuery):
+async def admin_cb(callback: CallbackQuery, state: FSMContext):
     if callback.from_user.id != ADMIN_ID:
         await callback.answer("Нет доступа", show_alert=True)
         return
+    await state.clear()
     act = callback.data.split(":", 1)[1]
     u = db.get_user(callback.from_user.id)
     if act == "rub":
         db.add_balance(callback.from_user.id, rub=100000)
-        msg = "Выдано +100 000 ₽"
+        msg = "Выдано +100 000 ₽ себе"
     elif act == "usd":
         db.add_balance(callback.from_user.id, usd=100)
-        msg = "Выдано +100 $"
+        msg = "Выдано +100 $ себе"
     elif act == "ore":
         db.add_resource(callback.from_user.id, "ore", 100)
-        msg = "Выдано +100 руды"
+        msg = "Выдано +100 руды себе"
     elif act == "xp":
         lvl, up = db.add_xp(callback.from_user.id, 1500)
-        msg = f"Начислено +1 500 XP (уровень: {lvl}{' — АП!' if up else ''})"
+        msg = f"Начислено +1 500 XP себе (уровень: {lvl}{' — АП!' if up else ''})"
     elif act == "stam":
         db.update_user(
             callback.from_user.id,
             starter_stamina=u["max_starter_stamina"],
             work_stamina=u["max_work_stamina"],
         )
-        msg = "Обе шкалы стамины восстановлены"
+        msg = "Обе шкалы стамины восстановлены себе"
     else:
         with db.get_conn() as conn:
             conn.execute("DELETE FROM job_cooldowns WHERE user_id = ?", (callback.from_user.id,))
             conn.commit()
         db.update_user(callback.from_user.id, last_daily_ts=0, last_nick_ts=0)
-        msg = "КД работ и таймеры сброшены"
+        msg = "КД работ и таймеры сброшены себе"
 
     await callback.message.answer(f"✅ {msg}", reply_markup=ikb([[("🛠 Админка", "adm_refresh")]]))
     await callback.answer()
 
 
+@router.callback_query(F.data == "adm_items_list")
+async def admin_items_list_cb(callback: CallbackQuery):
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    ref_txt = build_items_reference_text()
+    # Разбиваем на два сообщения, чтобы точно не упереться в лимит длины сообщения Telegram (4096 символов)
+    mid = len(ref_txt) // 2
+    split_pos = ref_txt.rfind("\n", 0, mid)
+    if split_pos == -1:
+        split_pos = mid
+    await callback.message.answer(ref_txt[:split_pos])
+    await callback.message.answer(
+        ref_txt[split_pos + 1 :],
+        reply_markup=ikb([[("🎒 Выдать себе", "adm_self_item"), ("🎁 Выдать другому", "adm_other_grant")]]),
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "adm_self_item")
+async def admin_self_item_cb(callback: CallbackQuery, state: FSMContext):
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    await state.set_state(BotStates.waiting_admin_self_item)
+    await callback.message.answer(
+        "Введи <b>ID предмета (1–35)</b> или <code>ID КОЛИЧЕСТВО</code> (например, <code>5 2</code>) для выдачи себе:"
+    )
+    await callback.answer()
+
+
+@router.message(BotStates.waiting_admin_self_item)
+async def admin_self_item_finish(message: Message, state: FSMContext):
+    if message.from_user.id != ADMIN_ID:
+        return
+    parts = (message.text or "").strip().split()
+    if not parts or not parts[0].isdigit():
+        await message.answer("Введи ID предмета (1–35), например <code>1</code> или <code>25 1</code>.")
+        return
+    item_id = int(parts[0])
+    qty = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 1
+    qty = max(1, min(20, qty))
+    spec = ITEM_BY_ID.get(item_id)
+    if not spec:
+        await message.answer(f"Предмета с ID <code>{item_id}</code> нет. Доступны ID с <code>1</code> по <code>{len(ITEM_CATALOG)}</code>.")
+        return
+
+    for _ in range(qty):
+        db.add_item(
+            message.from_user.id,
+            spec["name"],
+            spec["rarity"],
+            spec["sell_price"],
+            spec["job_name"],
+            spec["cd_reduction"],
+            spec["pay_mult"],
+        )
+    await state.clear()
+    await message.answer(
+        f"✅ Выдано себе: <b>{spec['name']}</b> ({spec['rarity']}) ×{qty} → <i>{spec['job_name']}</i> "
+        f"[{fmt_item_bonuses(spec['cd_reduction'], spec['pay_mult'])}]",
+        reply_markup=ikb([[("🎒 Инвентарь", "nav_inv"), ("🛠 Админка", "adm_refresh")]]),
+    )
+
+
+@router.callback_query(F.data == "adm_other_grant")
+async def admin_other_grant_cb(callback: CallbackQuery, state: FSMContext):
+    if callback.from_user.id != ADMIN_ID:
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    await state.set_state(BotStates.waiting_admin_other_grant)
+    await callback.message.answer(
+        "🎁 <b>Выдача другому игроку</b>\n"
+        "Формат: <code>ID_ИГРОКА ТИП ЗНАЧЕНИЕ</code>\n\n"
+        "Доступные типы:\n"
+        "• <code>rub 50000</code> — рубли\n"
+        "• <code>usd 25</code> — доллары\n"
+        "• <code>ore 50</code> — руда\n"
+        "• <code>xp 500</code> — опыт\n"
+        "• <code>item 12</code> — предмет по ID (1–35)\n\n"
+        "Пример: <code>123456789 item 5</code>"
+    )
+    await callback.answer()
+
+
+@router.message(BotStates.waiting_admin_other_grant)
+async def admin_other_grant_finish(message: Message, state: FSMContext):
+    if message.from_user.id != ADMIN_ID:
+        return
+    parts = (message.text or "").strip().split()
+    if len(parts) != 3 or not parts[0].isdigit() or not parts[2].isdigit():
+        await message.answer("Неверный формат. Пример: <code>123456789 rub 10000</code> или <code>123456789 item 1</code>")
+        return
+
+    target_id = int(parts[0])
+    kind = parts[1].lower()
+    val = int(parts[2])
+    target_u = db.get_user(target_id)
+
+    if kind == "rub":
+        db.add_balance(target_id, rub=val)
+        summary = f"<b>+{val:,} ₽</b>"
+    elif kind == "usd":
+        db.add_balance(target_id, usd=val)
+        summary = f"<b>+{val:,} $</b>"
+    elif kind == "ore":
+        db.add_resource(target_id, "ore", val)
+        summary = f"<b>+{val:,} руды</b>"
+    elif kind == "xp":
+        new_lvl, _ = db.add_xp(target_id, val)
+        summary = f"<b>+{val:,} XP</b> (текущий уровень: {new_lvl})"
+    elif kind == "item":
+        spec = ITEM_BY_ID.get(val)
+        if not spec:
+            await message.answer(f"Предмета с ID <code>{val}</code> нет (доступно 1–{len(ITEM_CATALOG)}).")
+            return
+        db.add_item(
+            target_id,
+            spec["name"],
+            spec["rarity"],
+            spec["sell_price"],
+            spec["job_name"],
+            spec["cd_reduction"],
+            spec["pay_mult"],
+        )
+        summary = f"предмет <b>{spec['name']}</b> ({spec['rarity']}, ID {val})"
+    else:
+        await message.answer("Неизвестный тип. Используй: <code>rub</code>, <code>usd</code>, <code>ore</code>, <code>xp</code> или <code>item</code>.")
+        return
+
+    await state.clear()
+    await message.answer(
+        f"✅ Игроку <b>{target_u['nickname']}</b> (<code>{target_id}</code>) выдано: {summary}.",
+        reply_markup=ikb([[("🛠 Админка", "adm_refresh")]]),
+    )
+
+
 @router.callback_query(F.data == "adm_refresh")
-async def admin_refresh_cb(callback: CallbackQuery):
+async def admin_refresh_cb(callback: CallbackQuery, state: FSMContext):
     if callback.from_user.id != ADMIN_ID:
         return
+    await state.clear()
     txt, markup = build_admin_view()
     await callback.message.answer(txt, reply_markup=markup)
     await callback.answer()
