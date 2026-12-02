@@ -55,7 +55,6 @@ RARITY_EFFECTS: Dict[str, dict] = {
     "Мифический": {"work_mult": 1.65, "rating": 150},
 }
 
-# Плавная кривая XP до 20 уровня (~1 месяц активной игры)
 LEVEL_XP_THRESHOLDS: Dict[int, int] = {
     1: 0,
     2: 100,
@@ -88,7 +87,7 @@ LEVEL_BONUSES: Dict[int, dict] = {
     14: {"desc": "Открывается работа «Инкассатор»."},
     16: {"desc": "Открывается работа «Автомеханик»."},
     18: {"desc": "Открывается работа «Дилер»."},
-    20: {"desc": "Максимальный 20-й уровень: открыт «Хакер» и максимальный бонус уровня (+28.5% ЗП, +50 к лимиту энергии)."},
+    20: {"desc": "Максимальный 20-й уровень: открыт «Хакер» и максимальный бонус уровня."},
 }
 
 RESOURCES: Dict[str, dict] = {
@@ -534,14 +533,12 @@ STOREFRONT_BIZ_IDS: List[str] = ["biz_kiosk", "biz_cafe", "biz_sto"]
 
 
 def calc_level_max_energy(level: int, has_pass: bool = False) -> int:
-    # База 100 + 5 за каждые 2 уровня (до +50 на 20 ур.) + 30 при Месячном пропуске
     lvl_bonus = (max(1, min(MAX_LEVEL, int(level))) // 2) * 5
     pass_bonus = 30 if has_pass else 0
     return 100 + lvl_bonus + pass_bonus
 
 
 def calc_level_work_bonus(level: int) -> float:
-    # +1.5% к оплате за каждый уровень выше 1-го (на 20 ур. = +28.5%)
     return max(0, min(MAX_LEVEL, int(level)) - 1) * 0.015
 
 
@@ -947,7 +944,6 @@ class Database:
             r_max = max(int(merged["rookie_max_energy"]), expected_max)
             m_max = max(int(merged["main_max_energy"]), expected_max)
 
-            # Если вырос лимит энергии от уровня/пропуска — докидываем разницу в текущую энергию
             old_r_max = int(user["rookie_max_energy"])
             old_m_max = int(user["main_max_energy"])
             r_cur = int(merged["rookie_energy"])
@@ -1110,7 +1106,6 @@ class Database:
 
         await self.save_user_fields(user_id, {"active_job_id": "", "active_job_ends_at": 0.0})
 
-        # Новичковые работы без риска (100% успех), основные — с шансом провала
         success_chance = 100.0 if job.get("tier") == "rookie" else float(job.get("success_chance", 100))
         if success_chance < 100.0 and random.uniform(0.0, 100.0) > success_chance:
             return True, f"💥 Смена на «<b>{job['name']}</b>» прошла неудачно — оплата не начислена."
@@ -1282,8 +1277,6 @@ class Database:
         )
         return True, f"🏢 Куплен бизнес: <b>{b['name']}</b> (1 ур.)!"
 
-    # ================= КОСТИ ОНЛАЙН =================
-
     async def create_dice_room(self, creator_id: int, bet_rub: float, max_seats: int) -> Tuple[bool, str, Optional[int]]:
         if bet_rub <= 0 or not (2 <= max_seats <= 5):
             return False, "❌ Ставка > 0, мест от 2 до 5.", None
@@ -1396,8 +1389,6 @@ class Database:
         ok, msg = await self._settle_dice_room(room_id, players, float(room["bet_rub"]))
         return ok, msg, players
 
-    # ================= МАРКЕТ =================
-
     async def add_market_listing(self, seller_id: int, item_id: str, qty: int, price_rub: float) -> Tuple[bool, str]:
         if qty <= 0 or price_rub <= 0:
             return False, "❌ Количество и цена должны быть больше 0."
@@ -1476,7 +1467,6 @@ class Database:
                     await self.save_user_fields(buyer_id, {"rub": round(float(buyer["rub"]) - price, 2), "inventory": inv})
 
                 seller = await self.get_user(seller_id) if seller_id > 0 else None
-                # С Месячным пропуском комиссия продавца снижается до 1% (без пропуска — 5%)
                 comm = 0.01 if (seller and seller.get("has_pass")) else 0.05
                 fee_rub = round(price * comm, 2)
                 payout = round(price - fee_rub, 2)
@@ -1489,8 +1479,6 @@ class Database:
                 await conn.execute("DELETE FROM market_listings WHERE listing_id = $1", listing_id)
 
         return True, f"✅ Куплено: <b>{lot['item_name']}</b> (x{qty}) за <b>{price:,.0f} ₽</b>!"
-
-    # ================= АРЕНДА =================
 
     def _is_craft_item(self, item_id: str) -> bool:
         if item_id.startswith("jcraft_") or item_id in SHOP_CRAFT_ITEMS:
@@ -1603,8 +1591,6 @@ class Database:
 
             async with pool.acquire() as conn:
                 await conn.execute("UPDATE rentals SET status = 'returned' WHERE rental_id = $1", int(r["rental_id"]))
-
-    # ================= АУКЦИОН =================
 
     async def create_limited_business_auction(self, seller_id: int, biz_id: str, currency: str, min_price: float) -> Tuple[bool, str]:
         b = BUSINESSES.get(biz_id)
