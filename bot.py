@@ -233,7 +233,7 @@ async def render_view(
         key = (uid, msg.message_id)
         if reset_history:
             NAV_STACK[key] = []
-        elif push_history and msg.text:
+        elif push_history and (msg.html_text or msg.text):
             stack = NAV_STACK.setdefault(key, [])
             stack.append((msg.html_text or msg.text, msg.reply_markup))
             if len(stack) > 15:
@@ -303,7 +303,7 @@ def format_hours_only(seconds: float) -> str:
     return f"{hours} ч."
 
 
-async def sync_user_bars(user: Dict[str, Any]) -> Dict[str, Any]:
+async def sync_user_bars(user: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     if not user:
         return user
     uid = int(user["user_id"])
@@ -368,7 +368,6 @@ def build_profile_view(user: Dict[str, Any]) -> Tuple[str, InlineKeyboardMarkup]
         f"🔖 Статус игрока: <b>{user['status']}</b>\n\n"
         f"Доступные действия: «Изменить имя», «Меню», «Гайды», «Другие рейтинги» или «Обновить»."
     )
-    # На первом экране профиля кнопка «Назад» не нужна
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="✏️ Изменить имя", callback_data="prof:edit_name")],
@@ -397,6 +396,8 @@ async def _load_profile_payload(user_id: int, username: str, full_name: str) -> 
 async def cmd_start(message: Message, state: FSMContext) -> None:
     await state.clear()
     u = message.from_user
+    if not u:
+        return
     text, kb = await _load_profile_payload(u.id, u.username or "", u.full_name or "Игрок")
     await message.answer(
         f"✨ Добро пожаловать! Курс: <b>1 $ = {RUB_PER_USD:,.0f} ₽</b>.",
@@ -410,6 +411,8 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
 async def menu_profile(message: Message, state: FSMContext) -> None:
     await state.clear()
     u = message.from_user
+    if not u:
+        return
     text, kb = await _load_profile_payload(u.id, u.username or "", u.full_name or "Игрок")
     await render_view(message, text, kb, reset_history=True)
 
@@ -418,6 +421,8 @@ async def menu_profile(message: Message, state: FSMContext) -> None:
 async def cb_prof_refresh(cb: CallbackQuery) -> None:
     await ack_now(cb)
     u = cb.from_user
+    if not u:
+        return
     text, kb = await _load_profile_payload(u.id, u.username or "", u.full_name or "Игрок")
     await render_view(cb, text, kb, push_history=False)
 
@@ -432,6 +437,8 @@ async def cb_prof_edit_name(cb: CallbackQuery, state: FSMContext) -> None:
 
 @dp.message(GameStates.edit_name)
 async def msg_prof_edit_name(message: Message, state: FSMContext) -> None:
+    if not message.from_user:
+        return
     new_name = (message.text or "").strip()[:40]
     if not new_name:
         await message.answer("Введите непустое имя.")
@@ -459,6 +466,8 @@ async def cb_prof_menu_hint(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data == "prof:other_ratings")
 async def cb_prof_other_ratings(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user:
+        return
     text, kb = await _build_ratings_view(cb.from_user.id, mode="money", is_root=False)
     await render_view(cb, text, kb, push_history=True)
 
@@ -496,7 +505,6 @@ def _jobs_root_view(user: Dict[str, Any]) -> Tuple[str, InlineKeyboardMarkup]:
         f"{adv_list}\n\n"
         f"Нажмите «Основные работы» или «Продвинутые работы», чтобы выбрать конкретную вакансию."
     )
-    # На первом экране «Работ» кнопка «Назад» убрана
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -592,9 +600,13 @@ async def _job_sleep_worker(bot: Bot, user_id: int, chat_id: int, message_id: in
 @dp.message(F.text == "💼 Работы")
 async def menu_jobs(message: Message, state: FSMContext) -> None:
     await state.clear()
+    if not message.from_user:
+        return
     await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
     user = await db.get_user(message.from_user.id)
     user = await sync_user_bars(user)
+    if not user:
+        return
     text, kb = _jobs_root_view(user)
     await render_view(message, text, kb, reset_history=True)
 
@@ -602,8 +614,12 @@ async def menu_jobs(message: Message, state: FSMContext) -> None:
 @dp.callback_query(F.data.startswith("jobs:tier:"))
 async def cb_jobs_tier(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     tier = cb.data.split(":", 2)[2]
     user = await db.get_user(cb.from_user.id)
+    if not user:
+        return
     text, kb = _jobs_tier_view(tier, int(user["level"]))
     await render_view(cb, text, kb, push_history=True)
 
@@ -611,11 +627,15 @@ async def cb_jobs_tier(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("jobs:open:"))
 async def cb_jobs_open(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     jid = cb.data.split(":", 2)[2]
     job = JOBS.get(jid)
     if not job:
         return
     user = await db.get_user(cb.from_user.id)
+    if not user:
+        return
     text, kb = _job_detail_view(job, int(user["level"]))
     await render_view(cb, text, kb, push_history=True)
 
@@ -623,15 +643,19 @@ async def cb_jobs_open(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("jobs:run:"))
 async def cb_jobs_run(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data or cb.message is None or cb.bot is None:
+        return
     jid = cb.data.split(":", 2)[2]
     job = JOBS.get(jid)
-    if not job or cb.message is None:
+    if not job:
         return
     uid = cb.from_user.id
 
     async with _get_job_lock(uid):
         cur_user = await db.get_user(uid)
         cur_user = await sync_user_bars(cur_user)
+        if not cur_user:
+            return
         if cur_user.get("active_job_id") and float(cur_user.get("active_job_ends_at") or 0.0) > time.time():
             rem = max(1, int(float(cur_user["active_job_ends_at"]) - time.time()))
             await ack_now(cb, f"⏳ Уже идёт работа ({rem} сек.)", alert=True)
@@ -721,7 +745,6 @@ def _craft_root_view(user: Dict[str, Any]) -> Tuple[str, InlineKeyboardMarkup]:
         job_btns.append(InlineKeyboardButton(text=f"{em} {jname}", callback_data=f"craft:pick:{jid}"))
 
     rows = _apply_grid_pattern(job_btns, CRAFT_GRID_PATTERN)
-    # На первом экране «Крафта» кнопка «Назад» убрана
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -762,8 +785,12 @@ def _craft_job_view(jid: str, user: Dict[str, Any]) -> Tuple[str, InlineKeyboard
 @dp.message(F.text == "🔨 Крафт")
 async def menu_craft(message: Message, state: FSMContext) -> None:
     await state.clear()
+    if not message.from_user:
+        return
     await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
     user = await db.get_user(message.from_user.id)
+    if not user:
+        return
     text, kb = _craft_root_view(user)
     await render_view(message, text, kb, reset_history=True)
 
@@ -771,10 +798,14 @@ async def menu_craft(message: Message, state: FSMContext) -> None:
 @dp.callback_query(F.data.startswith("craft:pick:"))
 async def cb_craft_pick(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     jid = cb.data.split(":", 2)[2]
     if jid not in CRAFTABLE_JOBS:
         return
     user = await db.get_user(cb.from_user.id)
+    if not user:
+        return
     text, kb = _craft_job_view(jid, user)
     await render_view(cb, text, kb, push_history=True)
 
@@ -782,12 +813,16 @@ async def cb_craft_pick(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("craft:do:"))
 async def cb_craft_do(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data or cb.message is None:
+        return
     jid = cb.data.split(":", 2)[2]
-    if jid not in CRAFTABLE_JOBS or cb.message is None:
+    if jid not in CRAFTABLE_JOBS:
         return
 
     uid = cb.from_user.id
     user = await db.get_user(uid)
+    if not user:
+        return
     inv = dict(user.get("inventory") or {})
     recipe = JOB_CRAFT_RECIPES.get(jid, {})
 
@@ -847,7 +882,7 @@ async def cb_craft_do(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data == "craft:sell_last")
 async def cb_craft_sell_last(cb: CallbackQuery) -> None:
     await ack_now(cb)
-    if cb.message is None:
+    if not cb.from_user or cb.message is None:
         return
     uid = cb.from_user.id
     drop = LAST_CRAFT_DROP.get((uid, cb.message.message_id))
@@ -856,6 +891,8 @@ async def cb_craft_sell_last(cb: CallbackQuery) -> None:
         return
     item_id, sell_price, item_name = drop
     user = await db.get_user(uid)
+    if not user:
+        return
     inv = dict(user.get("inventory") or {})
     if int(inv.get(item_id, 0)) <= 0:
         await ack_now(cb, "❌ Предмета нет в инвентаре.", alert=True)
@@ -879,7 +916,11 @@ async def cb_craft_sell_last(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data == "craft:open_inv")
 async def cb_craft_open_inv(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user:
+        return
     user = await db.get_user(cb.from_user.id)
+    if not user:
+        return
     cat = get_all_items_catalog()
     lines = [
         f"• {cat[k]['name']} — <b>x{v}</b>"
@@ -913,6 +954,8 @@ def _confirm_kb(token: str) -> InlineKeyboardMarkup:
 @dp.callback_query(F.data.startswith("cfm:no:"))
 async def cb_confirm_no(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.data:
+        return
     tok = cb.data.split(":", 2)[2]
     PENDING_CONFIRMS.pop(tok, None)
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="nav:back")]])
@@ -922,6 +965,8 @@ async def cb_confirm_no(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("cfm:ok:"))
 async def cb_confirm_ok(cb: CallbackQuery, state: FSMContext) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     tok = cb.data.split(":", 2)[2]
     entry = PENDING_CONFIRMS.pop(tok, None)
     if not entry:
@@ -933,6 +978,8 @@ async def cb_confirm_ok(cb: CallbackQuery, state: FSMContext) -> None:
 
     back_kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="nav:back")]])
     user = await db.get_user(uid)
+    if not user:
+        return
 
     if action == "buy_pass":
         if float(user["usd"]) < MONTH_PASS_PRICE_USD:
@@ -1071,7 +1118,15 @@ async def cb_confirm_ok(cb: CallbackQuery, state: FSMContext) -> None:
 
     if action == "buy_biz":
         bid = data["bid"]
-        b = BUSINESSES[bid]
+        b = BUSINESSES.get(bid)
+        if not b:
+            return
+        if b.get("limited"):
+            all_u = await db.get_all_users()
+            already_taken = any(int((u.get("businesses") or {}).get(bid, 0)) > 0 for u in all_u)
+            if already_taken:
+                await render_view(cb, "❌ Этот лимитированный бизнес уже выкуплен на сервере.", back_kb)
+                return
         if float(user["rub"]) < float(b["price_rub"]):
             await render_view(cb, "❌ Недостаточно рублей.", back_kb)
             return
@@ -1112,13 +1167,13 @@ async def cb_confirm_ok(cb: CallbackQuery, state: FSMContext) -> None:
         return
 
     if action == "mkt_create":
-        ok, msg = await db.add_market_listing(uid, data["cat"], data["item_id"], int(data["qty"]), float(data["price"]))
+        _, msg = await db.add_market_listing(uid, data["cat"], data["item_id"], int(data["qty"]), float(data["price"]))
         await state.clear()
         await render_view(cb, msg, back_kb)
         return
 
     if action == "rent_create":
-        ok, msg = await db.create_rental(uid, data["item_id"], float(data["pph"]), int(data["hrs"]))
+        _, msg = await db.create_rental(uid, data["item_id"], float(data["pph"]), int(data["hrs"]))
         await state.clear()
         await render_view(cb, msg, back_kb)
         return
@@ -1127,7 +1182,6 @@ async def cb_confirm_ok(cb: CallbackQuery, state: FSMContext) -> None:
 # ================= МАГАЗИН =================
 
 def _shop_root_view() -> Tuple[str, InlineKeyboardMarkup]:
-    # На первом экране «Магазина» кнопка «Назад» убрана
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="⭐ Звёздный магазин", callback_data="shop:stars")],
@@ -1151,6 +1205,8 @@ def _shop_root_view() -> Tuple[str, InlineKeyboardMarkup]:
 @dp.message(F.text == "🛒 Магазин")
 async def menu_shop(message: Message, state: FSMContext) -> None:
     await state.clear()
+    if not message.from_user:
+        return
     await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
     text, kb = _shop_root_view()
     await render_view(message, text, kb, reset_history=True)
@@ -1175,6 +1231,8 @@ async def cb_shop_stars(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("stars:buy:"))
 async def cb_stars_buy(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data or cb.bot is None:
+        return
     _, _, u_s, s_s = cb.data.split(":")
     usd_amt, stars_price = int(u_s), int(s_s)
     if (usd_amt, stars_price) not in STARS_USD_PACKAGES:
@@ -1209,6 +1267,8 @@ async def on_pre_checkout(pre_checkout_query: PreCheckoutQuery) -> None:
 
 @dp.message(F.successful_payment)
 async def on_successful_payment(message: Message) -> None:
+    if not message.from_user:
+        return
     sp = message.successful_payment
     if not sp or sp.currency != "XTR":
         return
@@ -1230,6 +1290,8 @@ async def on_successful_payment(message: Message) -> None:
             return
         await db.ensure_user(uid, message.from_user.username or "", message.from_user.full_name or "Игрок")
         user = await db.get_user(uid)
+        if not user:
+            return
         new_usd = round(float(user["usd"]) + float(usd_amt), 2)
         await db.save_user_fields(uid, {"usd": new_usd})
         if charge_id:
@@ -1245,7 +1307,11 @@ async def on_successful_payment(message: Message) -> None:
 @dp.callback_query(F.data == "shop:usd")
 async def cb_shop_usd(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user:
+        return
     user = await db.get_user(cb.from_user.id)
+    if not user:
+        return
     lines = [
         f"💲 <b>Магазин за доллары</b> · Баланс: <b>{float(user['usd']):,.2f} $</b>",
         "━━━━━━━━━━━━━━━━━━━━\n",
@@ -1276,6 +1342,8 @@ async def cb_shop_usd(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data == "s_usd:pass")
 async def cb_s_usd_pass(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user:
+        return
     tok = _make_confirm_token(cb.from_user.id, "buy_pass", {})
     await render_view(
         cb,
@@ -1288,6 +1356,8 @@ async def cb_s_usd_pass(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("s_usd:myth:"))
 async def cb_s_usd_myth(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     item_id = cb.data.split(":", 2)[2]
     item = SHOP_CRAFT_ITEMS.get(item_id)
     if not item:
@@ -1304,6 +1374,8 @@ async def cb_s_usd_myth(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("s_usd:food:"))
 async def cb_s_usd_food(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.data:
+        return
     fid = cb.data.split(":", 2)[2]
     food = FOOD_ITEMS.get(fid)
     if not food:
@@ -1327,9 +1399,13 @@ async def cb_s_usd_food(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("cfm_food:"))
 async def cb_cfm_food(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     _, fid, qty_s = cb.data.split(":")
     qty = int(qty_s)
-    food = FOOD_ITEMS[fid]
+    food = FOOD_ITEMS.get(fid)
+    if not food:
+        return
     total = round(float(food["price_usd"]) * qty, 2)
     tok = _make_confirm_token(cb.from_user.id, "buy_food", {"fid": fid, "qty": qty})
     await render_view(cb, f"Подтвердить покупку <b>{food['name']} x{qty}</b> за <b>{total:,.2f} $</b>?", _confirm_kb(tok), push_history=True)
@@ -1338,6 +1414,8 @@ async def cb_cfm_food(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("s_case:"))
 async def cb_s_case(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.data:
+        return
     cid = cb.data.split(":", 1)[1]
     cfg = CASES_CONFIG.get(cid)
     if not cfg:
@@ -1362,9 +1440,13 @@ async def cb_s_case(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("cfm_case:"))
 async def cb_cfm_case(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     _, cid, qty_s = cb.data.split(":")
     qty = int(qty_s)
-    cfg = CASES_CONFIG[cid]
+    cfg = CASES_CONFIG.get(cid)
+    if not cfg:
+        return
     sym = "₽" if cfg["currency"] == "RUB" else "$"
     total = round(float(cfg["price"]) * qty, 2)
     tok = _make_confirm_token(cb.from_user.id, "open_case", {"cid": cid, "qty": qty})
@@ -1374,7 +1456,11 @@ async def cb_cfm_case(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data == "shop:rub")
 async def cb_shop_rub(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user:
+        return
     user = await db.get_user(cb.from_user.id)
+    if not user:
+        return
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="🚗 Автосалон", callback_data="s_rub:cars:low")],
@@ -1397,8 +1483,12 @@ async def cb_shop_rub(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("s_rub:cars:"))
 async def cb_s_rub_cars(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     cls_code = cb.data.split(":", 2)[2]
     user = await db.get_user(cb.from_user.id)
+    if not user:
+        return
     owned = set(user.get("cars") or [])
     items = [c for c in CARS.values() if c["class"] == cls_code]
     lines = [
@@ -1423,6 +1513,8 @@ async def cb_s_rub_cars(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("cfm_car:"))
 async def cb_cfm_car(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     car_id = cb.data.split(":", 1)[1]
     c = CARS.get(car_id)
     if not c:
@@ -1434,7 +1526,11 @@ async def cb_cfm_car(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data == "s_rub:houses")
 async def cb_s_rub_houses(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user:
+        return
     user = await db.get_user(cb.from_user.id)
+    if not user:
+        return
     owned = user.get("houses") or {}
     total_h = sum(int(v) for v in owned.values())
     lines = [f"🏠 <b>Дома</b> ({total_h}/{MAX_HOUSES_TOTAL}) · Баланс: <b>{float(user['rub']):,.2f} ₽</b>\n"]
@@ -1451,6 +1547,8 @@ async def cb_s_rub_houses(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("cfm_house:"))
 async def cb_cfm_house(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     hid = cb.data.split(":", 1)[1]
     h = HOUSES.get(hid)
     if not h:
@@ -1473,7 +1571,6 @@ async def cb_s_rub_cases(cb: CallbackQuery) -> None:
 # ================= МАРКЕТ, АРЕНДА И СКУПЩИК =================
 
 def _market_hub_view() -> Tuple[str, InlineKeyboardMarkup]:
-    # На первом экране «Маркета» кнопка «Назад» убрана
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="🛍 Рынок", callback_data="mkt:root")],
@@ -1497,6 +1594,8 @@ def _market_hub_view() -> Tuple[str, InlineKeyboardMarkup]:
 @dp.message(F.text == "🛍 Маркет")
 async def menu_market(message: Message, state: FSMContext) -> None:
     await state.clear()
+    if not message.from_user:
+        return
     await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
     text, kb = _market_hub_view()
     await render_view(message, text, kb, reset_history=True)
@@ -1544,6 +1643,8 @@ async def _build_market_lots_view(user_id: int, filt: str = "all", only_mine: bo
 @dp.callback_query(F.data == "mkt:root")
 async def cb_mkt_root(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user:
+        return
     text, kb = await _build_market_lots_view(cb.from_user.id, filt="all", only_mine=False)
     await render_view(cb, text, kb, push_history=True)
 
@@ -1551,6 +1652,8 @@ async def cb_mkt_root(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("mkt:f:"))
 async def cb_mkt_filter(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     filt = cb.data.split(":", 2)[2]
     text, kb = await _build_market_lots_view(cb.from_user.id, filt=filt, only_mine=False)
     await render_view(cb, text, kb, push_history=False)
@@ -1559,6 +1662,8 @@ async def cb_mkt_filter(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data == "mkt:mine")
 async def cb_mkt_mine(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user:
+        return
     text, kb = await _build_market_lots_view(cb.from_user.id, only_mine=True)
     await render_view(cb, text, kb, push_history=True)
 
@@ -1566,6 +1671,8 @@ async def cb_mkt_mine(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("mkt:cancel:"))
 async def cb_mkt_cancel(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     lid = int(cb.data.split(":", 2)[2])
     _, msg = await db.cancel_market_listing(cb.from_user.id, lid)
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="nav:back")]])
@@ -1575,6 +1682,8 @@ async def cb_mkt_cancel(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("mkt:buy:"))
 async def cb_mkt_buy(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     lid = int(cb.data.split(":", 2)[2])
     _, msg = await db.buy_market_listing(cb.from_user.id, lid)
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="nav:back")]])
@@ -1584,6 +1693,8 @@ async def cb_mkt_buy(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data == "mkt:sell_cat")
 async def cb_mkt_sell_cat(cb: CallbackQuery, state: FSMContext) -> None:
     await ack_now(cb)
+    if not cb.from_user:
+        return
     await state.clear()
     cnt = await db.count_user_market_lots(cb.from_user.id)
     if cnt >= MARKET_MAX_LOTS:
@@ -1606,8 +1717,12 @@ async def cb_mkt_sell_cat(cb: CallbackQuery, state: FSMContext) -> None:
 @dp.callback_query(F.data.startswith("mkt:list_cat:"))
 async def cb_mkt_list_cat(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     cat_kind = cb.data.split(":", 2)[2]
     user = await db.get_user(cb.from_user.id)
+    if not user:
+        return
     rows: List[List[InlineKeyboardButton]] = []
 
     if cat_kind == "house":
@@ -1641,6 +1756,8 @@ async def cb_mkt_list_cat(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("mkt:pick:"))
 async def cb_mkt_pick(cb: CallbackQuery, state: FSMContext) -> None:
     await ack_now(cb)
+    if not cb.data:
+        return
     _, _, cat_kind, item_id, max_s = cb.data.split(":", 4)
     max_cnt = int(max_s)
     await state.update_data(mkt_cat=cat_kind, mkt_item_id=item_id, mkt_max=max_cnt)
@@ -1664,6 +1781,8 @@ async def cb_mkt_pick(cb: CallbackQuery, state: FSMContext) -> None:
 @dp.callback_query(F.data.startswith("mkt:q:"))
 async def cb_mkt_q(cb: CallbackQuery, state: FSMContext) -> None:
     await ack_now(cb)
+    if not cb.data:
+        return
     qty = int(cb.data.split(":", 2)[2])
     await state.update_data(mkt_qty=qty)
     await state.set_state(GameStates.market_custom_price)
@@ -1698,6 +1817,8 @@ async def msg_mkt_custom_qty(message: Message, state: FSMContext) -> None:
 
 @dp.message(GameStates.market_custom_price)
 async def msg_mkt_custom_price(message: Message, state: FSMContext) -> None:
+    if not message.from_user:
+        return
     try:
         price = float((message.text or "").replace(",", ".").strip())
     except Exception:
@@ -1721,7 +1842,11 @@ async def msg_mkt_custom_price(message: Message, state: FSMContext) -> None:
 @dp.callback_query(F.data == "buyer:root")
 async def cb_buyer_root(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user:
+        return
     user = await db.get_user(cb.from_user.id)
+    if not user:
+        return
     inv = user.get("inventory") or {}
     lines = ["💰 <b>Скупщик ресурсов</b>", "━━━━━━━━━━━━━━━━━━━━\n"]
     rows: List[List[InlineKeyboardButton]] = []
@@ -1740,9 +1865,13 @@ async def cb_buyer_root(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("buyer:ask:"))
 async def cb_buyer_ask(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     rid = cb.data.split(":", 2)[2]
     r = RESOURCES.get(rid)
     user = await db.get_user(cb.from_user.id)
+    if not user:
+        return
     cnt = int((user.get("inventory") or {}).get(rid, 0))
     if not r or cnt <= 0:
         return
@@ -1777,6 +1906,8 @@ async def cb_rent_root(cb: CallbackQuery, state: FSMContext) -> None:
 @dp.callback_query(F.data.startswith("rent:take:"))
 async def cb_rent_take(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     rid = int(cb.data.split(":", 2)[2])
     _, msg = await db.take_rental(cb.from_user.id, rid)
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="nav:back")]])
@@ -1786,7 +1917,11 @@ async def cb_rent_take(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data == "rent:pick")
 async def cb_rent_pick(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user:
+        return
     user = await db.get_user(cb.from_user.id)
+    if not user:
+        return
     inv = user.get("inventory") or {}
     cat = get_all_items_catalog()
     rows: List[List[InlineKeyboardButton]] = []
@@ -1803,6 +1938,8 @@ async def cb_rent_pick(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("rent:item:"))
 async def cb_rent_item(cb: CallbackQuery, state: FSMContext) -> None:
     await ack_now(cb)
+    if not cb.data:
+        return
     item_id = cb.data.split(":", 2)[2]
     await state.update_data(rent_item_id=item_id)
     await state.set_state(GameStates.rental_custom_price)
@@ -1830,6 +1967,8 @@ async def msg_rent_price(message: Message, state: FSMContext) -> None:
 
 @dp.message(GameStates.rental_custom_hours)
 async def msg_rent_hours(message: Message, state: FSMContext) -> None:
+    if not message.from_user:
+        return
     try:
         hrs = int((message.text or "").strip())
     except Exception:
@@ -1868,15 +2007,18 @@ def _biz_store_view(user: Dict[str, Any]) -> Tuple[str, InlineKeyboardMarkup]:
         InlineKeyboardButton(text="⬆️ Улучшить бизнесы", callback_data="biz:upg_menu"),
         InlineKeyboardButton(text="💎 Лимит-бизнесы", callback_data="biz:lim_menu"),
     ])
-    # На первом экране «Бизнесов» кнопка «Назад» убрана
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 @dp.message(F.text == "🏢 Бизнесы")
 async def menu_biz(message: Message, state: FSMContext) -> None:
     await state.clear()
+    if not message.from_user:
+        return
     await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
     user = await db.get_user(message.from_user.id)
+    if not user:
+        return
     text, kb = _biz_store_view(user)
     await render_view(message, text, kb, reset_history=True)
 
@@ -1884,6 +2026,8 @@ async def menu_biz(message: Message, state: FSMContext) -> None:
 @dp.callback_query(F.data.startswith("biz:ask_buy:"))
 async def cb_biz_ask_buy(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     bid = cb.data.split(":", 2)[2]
     b = BUSINESSES.get(bid)
     if not b:
@@ -1895,7 +2039,11 @@ async def cb_biz_ask_buy(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data == "biz:upg_menu")
 async def cb_biz_upg_menu(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user:
+        return
     user = await db.get_user(cb.from_user.id)
+    if not user:
+        return
     biz_map = user.get("businesses") or {}
     levels = user.get("biz_levels") or {}
     lines = [f"⬆️ <b>Улучшение бизнесов</b> (макс. {MAX_BIZ_UPGRADE_LEVEL} ур.)", "━━━━━━━━━━━━━━━━━━━━\n"]
@@ -1921,12 +2069,16 @@ async def cb_biz_upg_menu(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("biz:do_upg:"))
 async def cb_biz_do_upg(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     bid = cb.data.split(":", 2)[2]
     b = BUSINESSES.get(bid)
     if not b:
         return
     uid = cb.from_user.id
     user = await db.get_user(uid)
+    if not user:
+        return
     if int((user.get("businesses") or {}).get(bid, 0)) <= 0:
         return
     levels = dict(user.get("biz_levels") or {})
@@ -1957,7 +2109,11 @@ async def cb_biz_do_upg(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data == "biz:lim_menu")
 async def cb_biz_lim_menu(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user:
+        return
     user = await db.get_user(cb.from_user.id)
+    if not user:
+        return
     owned = user.get("businesses") or {}
     lines = ["💎 <b>Лимитированные бизнесы (1 шт./сервер)</b>", "━━━━━━━━━━━━━━━━━━━━\n"]
     rows: List[List[InlineKeyboardButton]] = []
@@ -1974,6 +2130,8 @@ async def cb_biz_lim_menu(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("biz:claim:"))
 async def cb_biz_claim(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     bid = cb.data.split(":", 2)[2]
     _, msg = await db.claim_biz_treasury(cb.from_user.id, bid)
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="nav:back")]])
@@ -1982,9 +2140,11 @@ async def cb_biz_claim(cb: CallbackQuery) -> None:
 
 # ================= БАНК =================
 
-async def _bank_view(user_id: int) -> Tuple[str, InlineKeyboardMarkup]:
+async def _bank_view(user_id: int) -> Optional[Tuple[str, InlineKeyboardMarkup]]:
     periods, added = await db.accrue_bank_interest(user_id)
     user = await db.get_user(user_id)
+    if not user:
+        return None
     now = time.time()
     rem = max(0.0, BANK_PERIOD_SEC - ((now - float(user.get("last_bank_ts") or now)) % BANK_PERIOD_SEC))
     add_line = f"\n✨ Начислено процентов: <b>+{added:,.2f} ₽</b> (периодов: {periods})" if added > 0 else ""
@@ -1998,7 +2158,6 @@ async def _bank_view(user_id: int) -> Tuple[str, InlineKeyboardMarkup]:
         f"📥 Комиссия пополнения: <b>{int(BANK_DEPOSIT_FEE*100)}%</b> · 📤 Снятия: <b>{int(BANK_WITHDRAW_FEE*100)}%</b>\n\n"
         f"Нажмите «📥 Пополнить» или «📤 Снять», чтобы указать сумму в чате."
     )
-    # На первом экране «Банка» кнопка «Назад» убрана
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -2013,8 +2172,13 @@ async def _bank_view(user_id: int) -> Tuple[str, InlineKeyboardMarkup]:
 @dp.message(F.text == "🏦 Банк")
 async def menu_bank(message: Message, state: FSMContext) -> None:
     await state.clear()
+    if not message.from_user:
+        return
     await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
-    text, kb = await _bank_view(message.from_user.id)
+    payload = await _bank_view(message.from_user.id)
+    if not payload:
+        return
+    text, kb = payload
     await render_view(message, text, kb, reset_history=True)
 
 
@@ -2028,6 +2192,8 @@ async def cb_bank_dep(cb: CallbackQuery, state: FSMContext) -> None:
 
 @dp.message(GameStates.bank_deposit)
 async def msg_bank_dep(message: Message, state: FSMContext) -> None:
+    if not message.from_user:
+        return
     try:
         amt = float((message.text or "").replace(",", ".").strip())
     except Exception:
@@ -2038,6 +2204,8 @@ async def msg_bank_dep(message: Message, state: FSMContext) -> None:
         return
     await db.accrue_bank_interest(message.from_user.id)
     user = await db.get_user(message.from_user.id)
+    if not user:
+        return
     if float(user["rub"]) < amt:
         await message.answer("Недостаточно наличных.")
         return
@@ -2052,7 +2220,10 @@ async def msg_bank_dep(message: Message, state: FSMContext) -> None:
     )
     await db.add_biz_treasury("biz_bank", fee)
     await state.clear()
-    text, kb = await _bank_view(message.from_user.id)
+    payload = await _bank_view(message.from_user.id)
+    if not payload:
+        return
+    text, kb = payload
     await message.answer(f"✅ Зачислено на вклад: <b>+{cred:,.2f} ₽</b> (комиссия: {fee:,.2f} ₽).", parse_mode="HTML")
     await render_view(message, text, kb, reset_history=True)
 
@@ -2067,6 +2238,8 @@ async def cb_bank_wd(cb: CallbackQuery, state: FSMContext) -> None:
 
 @dp.message(GameStates.bank_withdraw)
 async def msg_bank_wd(message: Message, state: FSMContext) -> None:
+    if not message.from_user:
+        return
     try:
         amt = float((message.text or "").replace(",", ".").strip())
     except Exception:
@@ -2077,6 +2250,8 @@ async def msg_bank_wd(message: Message, state: FSMContext) -> None:
         return
     await db.accrue_bank_interest(message.from_user.id)
     user = await db.get_user(message.from_user.id)
+    if not user:
+        return
     if float(user["bank_rub"]) < amt:
         await message.answer("Недостаточно средств на вкладе.")
         return
@@ -2091,7 +2266,10 @@ async def msg_bank_wd(message: Message, state: FSMContext) -> None:
     )
     await db.add_biz_treasury("biz_bank", fee)
     await state.clear()
-    text, kb = await _bank_view(message.from_user.id)
+    payload = await _bank_view(message.from_user.id)
+    if not payload:
+        return
+    text, kb = payload
     await message.answer(f"✅ Выдано наличными: <b>+{rec:,.2f} ₽</b> (комиссия: {fee:,.2f} ₽).", parse_mode="HTML")
     await render_view(message, text, kb, reset_history=True)
 
@@ -2118,11 +2296,10 @@ def _hand_pts(cards: List[str]) -> int:
 def _draw_card() -> str:
     ranks = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"]
     suits = ["♠️", "♥️", "♦️", "♣️"]
-    return f"{random.choice(ranks)}{random.choice(suits)}"
+    return f"{random.choice(ranks)}_{random.choice(suits)}"
 
 
 def _casino_root_view(user: Dict[str, Any]) -> Tuple[str, InlineKeyboardMarkup]:
-    # На первом экране «Казино» кнопка «Назад» убрана
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="🃏 Блэкджек", callback_data="cas:bj")],
@@ -2139,8 +2316,12 @@ def _casino_root_view(user: Dict[str, Any]) -> Tuple[str, InlineKeyboardMarkup]:
 @dp.message(F.text == "🎰 Казино")
 async def menu_casino(message: Message, state: FSMContext) -> None:
     await state.clear()
+    if not message.from_user:
+        return
     await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
     user = await db.get_user(message.from_user.id)
+    if not user:
+        return
     text, kb = _casino_root_view(user)
     await render_view(message, text, kb, reset_history=True)
 
@@ -2148,8 +2329,12 @@ async def menu_casino(message: Message, state: FSMContext) -> None:
 @dp.callback_query(F.data == "cas:bj")
 async def cb_cas_bj(cb: CallbackQuery, state: FSMContext) -> None:
     await ack_now(cb)
+    if not cb.from_user:
+        return
     await state.clear()
     user = await db.get_user(cb.from_user.id)
+    if not user:
+        return
     bal = float(user["rub"])
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
@@ -2174,6 +2359,8 @@ async def cb_cas_bj(cb: CallbackQuery, state: FSMContext) -> None:
 async def _start_bj(target: Message | CallbackQuery, uid: int, bet: float) -> None:
     async with _get_bj_lock(uid):
         user = await db.get_user(uid)
+        if not user:
+            return
         bal = float(user["rub"])
         bet = round(bet, 2)
         if bet <= 0 or bal < bet:
@@ -2191,11 +2378,13 @@ async def _start_bj(target: Message | CallbackQuery, uid: int, bet: float) -> No
                 ]
             ]
         )
+        p_disp = " ".join(c.split("_")[0] + c.split("_")[1] for c in p_cards)
+        d0_disp = d_cards[0].split("_")[0] + d_cards[0].split("_")[1]
         await render_view(
             target,
             f"🃏 Ставка: <b>{bet:,.2f} ₽</b>\n"
-            f"Дилер: <b>{d_cards[0]}</b> [🂠]\n"
-            f"Ваши карты: <b>{' '.join(p_cards)}</b> (<b>{_hand_pts(p_cards)}</b>)",
+            f"Дилер: <b>{d0_disp}</b> [🂠]\n"
+            f"Ваши карты: <b>{p_disp}</b> (<b>{_hand_pts(p_cards)}</b>)",
             kb,
             push_history=False,
         )
@@ -2204,8 +2393,12 @@ async def _start_bj(target: Message | CallbackQuery, uid: int, bet: float) -> No
 @dp.callback_query(F.data.startswith("bj:pct:"))
 async def cb_bj_pct(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     pct = int(cb.data.split(":", 2)[2])
     user = await db.get_user(cb.from_user.id)
+    if not user:
+        return
     await _start_bj(cb, cb.from_user.id, round(float(user["rub"]) * pct / 100.0, 2))
 
 
@@ -2219,6 +2412,8 @@ async def cb_bj_custom(cb: CallbackQuery, state: FSMContext) -> None:
 
 @dp.message(GameStates.bj_custom_bet)
 async def msg_bj_custom(message: Message, state: FSMContext) -> None:
+    if not message.from_user:
+        return
     try:
         bet = float((message.text or "").replace(",", ".").strip())
     except Exception:
@@ -2236,6 +2431,8 @@ async def _finish_bj(target: CallbackQuery, uid: int, sess: Dict[str, Any]) -> N
         d_cards.append(_draw_card())
     p_pts, d_pts = _hand_pts(p_cards), _hand_pts(d_cards)
     user = await db.get_user(uid)
+    if not user:
+        return
     bal = float(user["rub"])
 
     if p_pts > 21:
@@ -2261,10 +2458,12 @@ async def _finish_bj(target: CallbackQuery, uid: int, sess: Dict[str, Any]) -> N
         new_bal = bal
 
     await db.save_user_fields(uid, {"rub": new_bal})
+    p_disp = " ".join(c.split("_")[0] + c.split("_")[1] for c in p_cards)
+    d_disp = " ".join(c.split("_")[0] + c.split("_")[1] for c in d_cards)
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="nav:back")]])
     await render_view(
         target,
-        f"🃏 <b>Итог:</b>\nВаши: <b>{' '.join(p_cards)}</b> (<b>{p_pts}</b>) · Дилер: <b>{' '.join(d_cards)}</b> (<b>{d_pts}</b>)\n\n{out}",
+        f"🃏 <b>Итог:</b>\nВаши: <b>{p_disp}</b> (<b>{p_pts}</b>) · Дилер: <b>{d_disp}</b> (<b>{d_pts}</b>)\n\n{out}",
         kb,
         push_history=False,
     )
@@ -2273,6 +2472,8 @@ async def _finish_bj(target: CallbackQuery, uid: int, sess: Dict[str, Any]) -> N
 @dp.callback_query(F.data == "bj:hit")
 async def cb_bj_hit(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user:
+        return
     uid = cb.from_user.id
     async with _get_bj_lock(uid):
         sess = ACTIVE_BJ.get(uid)
@@ -2291,9 +2492,11 @@ async def cb_bj_hit(cb: CallbackQuery) -> None:
                 ]
             ]
         )
+        p_disp = " ".join(c.split("_")[0] + c.split("_")[1] for c in sess["p"])
+        d0_disp = sess["d"][0].split("_")[0] + sess["d"][0].split("_")[1]
         await render_view(
             cb,
-            f"🃏 Ставка: <b>{float(sess['bet']):,.2f} ₽</b>\nДилер: <b>{sess['d'][0]}</b> [🂠]\nВаши карты: <b>{' '.join(sess['p'])}</b> (<b>{_hand_pts(sess['p'])}</b>)",
+            f"🃏 Ставка: <b>{float(sess['bet']):,.2f} ₽</b>\nДилер: <b>{d0_disp}</b> [🂠]\nВаши карты: <b>{p_disp}</b> (<b>{_hand_pts(sess['p'])}</b>)",
             kb,
             push_history=False,
         )
@@ -2302,6 +2505,8 @@ async def cb_bj_hit(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data == "bj:stand")
 async def cb_bj_stand(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user:
+        return
     uid = cb.from_user.id
     async with _get_bj_lock(uid):
         sess = ACTIVE_BJ.pop(uid, None)
@@ -2313,6 +2518,8 @@ async def cb_bj_stand(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data == "cas:dice")
 async def cb_cas_dice(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user:
+        return
     pool = await db.get_pool()
     async with pool.acquire() as conn:
         rooms = await conn.fetch("SELECT * FROM dice_rooms WHERE status = 'open' ORDER BY room_id DESC LIMIT 10")
@@ -2340,6 +2547,8 @@ async def cb_dice_create(cb: CallbackQuery, state: FSMContext) -> None:
 
 @dp.message(GameStates.dice_create_input)
 async def msg_dice_create(message: Message, state: FSMContext) -> None:
+    if not message.from_user:
+        return
     parts = (message.text or "").strip().split()
     if len(parts) != 2:
         await message.answer("Формат: <code>ставка_руб кол_во_мест_2_5</code>", parse_mode="HTML")
@@ -2349,7 +2558,7 @@ async def msg_dice_create(message: Message, state: FSMContext) -> None:
     except Exception:
         await message.answer("Введите корректные числа.")
         return
-    ok, msg, _ = await db.create_dice_room(message.from_user.id, bet, seats)
+    _, msg, _ = await db.create_dice_room(message.from_user.id, bet, seats)
     await state.clear()
     await message.answer(msg, parse_mode="HTML")
 
@@ -2357,6 +2566,8 @@ async def msg_dice_create(message: Message, state: FSMContext) -> None:
 @dp.callback_query(F.data.startswith("dice:join:"))
 async def cb_dice_join(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data or cb.bot is None:
+        return
     rid = int(cb.data.split(":", 2)[2])
     _, msg, done = await db.join_dice_room(cb.from_user.id, rid)
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="nav:back")]])
@@ -2374,6 +2585,8 @@ async def cb_dice_join(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("dice:start:"))
 async def cb_dice_start(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data or cb.bot is None:
+        return
     rid = int(cb.data.split(":", 2)[2])
     ok, msg, pids = await db.finish_dice_room(rid, cb.from_user.id)
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="nav:back")]])
@@ -2411,7 +2624,6 @@ async def _auction_root_view() -> Tuple[str, InlineKeyboardMarkup]:
             f"• <b>#{a['auction_id']}</b> {a['item_name']} — ставка <b>{cur_b:,.0f} {sym}</b> (мин. {base_p:,.0f} {sym}) · осталось <b>{rem_h}</b>"
         )
 
-    # На первом экране «Аукциона» кнопка «Назад» убрана
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -2426,6 +2638,8 @@ async def _auction_root_view() -> Tuple[str, InlineKeyboardMarkup]:
 @dp.message(F.text == "🏛 Аукцион")
 async def menu_auction(message: Message, state: FSMContext) -> None:
     await state.clear()
+    if not message.from_user:
+        return
     await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
     text, kb = await _auction_root_view()
     await render_view(message, text, kb, reset_history=True)
@@ -2451,6 +2665,8 @@ async def cb_auc_bid_pick(cb: CallbackQuery, state: FSMContext) -> None:
 @dp.callback_query(F.data.startswith("auc:lot:"))
 async def cb_auc_lot(cb: CallbackQuery, state: FSMContext) -> None:
     await ack_now(cb)
+    if not cb.data:
+        return
     aid = int(cb.data.split(":", 2)[2])
     pool = await db.get_pool()
     async with pool.acquire() as conn:
@@ -2478,6 +2694,8 @@ async def cb_auc_lot(cb: CallbackQuery, state: FSMContext) -> None:
 @dp.callback_query(F.data.startswith("auc:set:"))
 async def cb_auc_set(cb: CallbackQuery, state: FSMContext) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data or cb.bot is None:
+        return
     _, _, aid_s, amt_s = cb.data.split(":")
     aid, amt = int(aid_s), float(amt_s)
     ok, msg, seller_id, prev_id = await db.place_auction_bid(cb.from_user.id, aid, amt)
@@ -2496,6 +2714,8 @@ async def cb_auc_set(cb: CallbackQuery, state: FSMContext) -> None:
 @dp.callback_query(F.data.startswith("auc:custom:"))
 async def cb_auc_custom(cb: CallbackQuery, state: FSMContext) -> None:
     await ack_now(cb)
+    if not cb.data:
+        return
     aid = int(cb.data.split(":", 2)[2])
     await state.update_data(auc_id=aid)
     await state.set_state(GameStates.auction_custom_bid)
@@ -2505,6 +2725,8 @@ async def cb_auc_custom(cb: CallbackQuery, state: FSMContext) -> None:
 
 @dp.message(GameStates.auction_custom_bid)
 async def msg_auc_custom_bid(message: Message, state: FSMContext) -> None:
+    if not message.from_user:
+        return
     try:
         amt = float((message.text or "").replace(",", ".").strip())
     except Exception:
@@ -2543,8 +2765,12 @@ async def cb_auc_create_type(cb: CallbackQuery, state: FSMContext) -> None:
 @dp.callback_query(F.data.startswith("auc:items:"))
 async def cb_auc_items(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     kind = cb.data.split(":", 2)[2]
     user = await db.get_user(cb.from_user.id)
+    if not user:
+        return
     rows: List[List[InlineKeyboardButton]] = []
     if kind == "biz":
         for bid, cnt in (user.get("businesses") or {}).items():
@@ -2567,6 +2793,8 @@ async def cb_auc_items(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("auc:curr:"))
 async def cb_auc_curr(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.data:
+        return
     _, _, kind, item_id = cb.data.split(":", 3)
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
@@ -2583,6 +2811,8 @@ async def cb_auc_curr(cb: CallbackQuery) -> None:
 @dp.callback_query(F.data.startswith("auc:min:"))
 async def cb_auc_min(cb: CallbackQuery, state: FSMContext) -> None:
     await ack_now(cb)
+    if not cb.data:
+        return
     _, _, kind, item_id, curr = cb.data.split(":", 4)
     await state.update_data(auc_kind=kind, auc_item_id=item_id, auc_curr=curr)
     await state.set_state(GameStates.auction_custom_min)
@@ -2593,6 +2823,8 @@ async def cb_auc_min(cb: CallbackQuery, state: FSMContext) -> None:
 
 @dp.message(GameStates.auction_custom_min)
 async def msg_auc_min(message: Message, state: FSMContext) -> None:
+    if not message.from_user:
+        return
     try:
         min_p = float((message.text or "").replace(",", ".").strip())
     except Exception:
@@ -2602,7 +2834,7 @@ async def msg_auc_min(message: Message, state: FSMContext) -> None:
         await message.answer("Цена должна быть больше 0.")
         return
     data = await state.get_data()
-    ok, msg = await db.create_auction_lot(
+    _, msg = await db.create_auction_lot(
         message.from_user.id,
         str(data.get("auc_kind", "craft")),
         str(data.get("auc_item_id", "")),
@@ -2665,6 +2897,8 @@ async def _build_ratings_view(user_id: int, mode: str = "money", is_root: bool =
 @dp.message(F.text == "🏆 Рейтинги")
 async def menu_ratings(message: Message, state: FSMContext) -> None:
     await state.clear()
+    if not message.from_user:
+        return
     await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
     text, kb = await _build_ratings_view(message.from_user.id, mode="money", is_root=True)
     await render_view(message, text, kb, reset_history=True)
@@ -2673,6 +2907,8 @@ async def menu_ratings(message: Message, state: FSMContext) -> None:
 @dp.callback_query(F.data.startswith("rat:mode:"))
 async def cb_rat_mode(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.from_user or not cb.data:
+        return
     mode = cb.data.split(":", 2)[2]
     text, kb = await _build_ratings_view(cb.from_user.id, mode=mode, is_root=True)
     await render_view(cb, text, kb, push_history=False)
@@ -2718,6 +2954,8 @@ def _build_guide_section_text(sec: str) -> str:
         return "\n".join(lines)
 
     if sec == "craft":
+        from database import JOB_CRAFT_NAMES
+
         lines = [
             "🔨 <b>Гайд по крафту и мифическим предметам</b>",
             "━━━━━━━━━━━━━━━━━━━━",
@@ -2757,6 +2995,8 @@ def _build_guide_section_text(sec: str) -> str:
 @dp.message(F.text == "📖 Гайды")
 async def menu_guides(message: Message, state: FSMContext) -> None:
     await state.clear()
+    if not message.from_user:
+        return
     await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
     await render_view(message, _build_guides_root_text(), _guides_root_kb(is_root=True), reset_history=True)
 
@@ -2764,6 +3004,8 @@ async def menu_guides(message: Message, state: FSMContext) -> None:
 @dp.callback_query(F.data.startswith("guide:"))
 async def cb_guide_sec(cb: CallbackQuery) -> None:
     await ack_now(cb)
+    if not cb.data:
+        return
     sec = cb.data.split(":", 1)[1]
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="nav:back")]])
     await render_view(cb, _build_guide_section_text(sec), kb, push_history=True)
