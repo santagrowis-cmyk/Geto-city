@@ -1,3 +1,4 @@
+from functools import lru_cache
 import json
 import os
 import random
@@ -52,7 +53,7 @@ MONTH_PASS_PRICE_USD = 250.0
 MONTH_PASS_DURATION_SEC = 30 * 86400
 MYTHIC_SHOP_PRICE_USD = 300.0
 
-# Крафт: Мифик 0.01%, Лего 1%, Ничего 10% (5% с пропуском), остальные редкости распределены красиво
+# Крафт: Мифик 0.01%, Лего 1%, Ничего 10% (5% с пропуском)
 CRAFT_NOTHING_CHANCE_PCT = 10.0
 CRAFT_PASS_NOTHING_CHANCE_PCT = 5.0
 MYTHIC_DROP_CHANCE_PCT = 0.01
@@ -431,15 +432,12 @@ JOB_CRAFT_NAMES: Dict[str, Dict[str, str]] = {
     },
 }
 
-JOB_CRAFT_SELL_RUB: Dict[str, Dict[str, float]] = {
-    rarity: {
-        "Обычный": 1_500.0,
-        "Редкий": 4_500.0,
-        "Эпический": 14_000.0,
-        "Легендарный": 45_000.0,
-        "Мифический": 180_000.0,
-    }[rarity]
-    for rarity in RARITIES_ORDER
+JOB_CRAFT_SELL_RUB: Dict[str, float] = {
+    "Обычный": 1_500.0,
+    "Редкий": 4_500.0,
+    "Эпический": 14_000.0,
+    "Легендарный": 45_000.0,
+    "Мифический": 180_000.0,
 }
 
 
@@ -734,6 +732,7 @@ def get_player_status(cups: int, earned_rub: float, level: int) -> str:
     return "🌱 Новичок"
 
 
+@lru_cache(maxsize=1)
 def get_all_items_catalog() -> Dict[str, Dict[str, Any]]:
     cat: Dict[str, Dict[str, Any]] = {}
     for rid, r in RESOURCES.items():
@@ -763,6 +762,21 @@ def compute_level_from_xp(xp: int) -> int:
     return min(MAX_LEVEL, lvl)
 
 
+def roll_craft_rarity(has_pass: bool = False) -> Optional[str]:
+    nothing_pct = CRAFT_PASS_NOTHING_CHANCE_PCT if has_pass else CRAFT_NOTHING_CHANCE_PCT
+    roll = random.uniform(0.0, 100.0)
+    if roll < MYTHIC_DROP_CHANCE_PCT:
+        return "Мифический"
+    if roll < MYTHIC_DROP_CHANCE_PCT + 1.0:
+        return "Легендарный"
+    if roll >= 100.0 - nothing_pct:
+        return None
+
+    weights = RARITY_NON_MYTHIC_PASS_WEIGHTS if has_pass else RARITY_NON_MYTHIC_BASE_WEIGHTS
+    pool = ["Обычный", "Редкий", "Эпический"]
+    return random.choices(pool, weights=[weights[r] for r in pool], k=1)[0]
+
+
 def _decode_json_dict(raw: Any) -> Dict[str, Any]:
     if isinstance(raw, dict):
         return dict(raw)
@@ -787,6 +801,16 @@ def _decode_json_list(raw: Any) -> List[Any]:
         except Exception:
             pass
     return []
+
+
+def _adjust_count_map(mapping: Dict[str, int], key: str, delta: int) -> Dict[str, int]:
+    updated = dict(mapping)
+    new_val = int(updated.get(key, 0)) + int(delta)
+    if new_val <= 0:
+        updated.pop(key, None)
+    else:
+        updated[key] = new_val
+    return updated
 
 
 class Database:
@@ -946,6 +970,43 @@ class Database:
                     now,
                 )
 
+    def _apply_regen(self, user: Dict[str, Any], now: Optional[float] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        ts_now = now if now is not None else time.time()
+        patched = dict(user)
+        updates: Dict[str, Any] = {}
+
+        e_cur = int(patched["energy"])
+        e_max = int(patched["max_energy"])
+        e_ts = float(patched["energy_ts"] or ts_now)
+        if e_cur < e_max:
+            ticks = int(max(0.0, ts_now - e_ts) // BASIC_ENERGY_INTERVAL_SEC)
+            if ticks > 0:
+                e_cur = min(e_max, e_cur + ticks * BASIC_ENERGY_STEP)
+                e_ts = e_ts + ticks * BASIC_ENERGY_INTERVAL_SEC
+                patched["energy"] = e_cur
+                patched["energy_ts"] = e_ts
+                updates["energy"] = e_cur
+                updates["energy_ts"] = e_ts
+        else:
+            patched["energy_ts"] = ts_now
+
+        s_cur = int(patched["stamina"])
+        s_max = int(patched["max_stamina"])
+        s_ts = float(patched["stamina_ts"] or ts_now)
+        if s_cur < s_max:
+            ticks = int(max(0.0, ts_now - s_ts) // ADV_STAMINA_INTERVAL_SEC)
+            if ticks > 0:
+                s_cur = min(s_max, s_cur + ticks * ADV_STAMINA_STEP)
+                s_ts = s_ts + ticks * ADV_STAMINA_INTERVAL_SEC
+                patched["stamina"] = s_cur
+                patched["stamina_ts"] = s_ts
+                updates["stamina"] = s_cur
+                updates["stamina_ts"] = s_ts
+        else:
+            patched["stamina_ts"] = ts_now
+
+        return patched, updates
+
     def _row_to_user(self, row: asyncpg.Record) -> Dict[str, Any]:
         now = time.time()
         d = dict(row)
@@ -1001,8 +1062,12 @@ class Database:
             if existing:
                 if username and existing["username"] != username:
                     await conn.execute("UPDATE users SET username = $1 WHERE user_id = $2", username, user_id)
-                updated = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1", user_id)
-                return self._row_to_user(updated)
+                    existing = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1", user_id)
+                user = self._row_to_user(existing)
+                regen_user, updates = self._apply_regen(user, now)
+                if updates:
+                    await self.save_user_fields(user_id, updates)
+                return regen_user
 
             await conn.execute(
                 """
@@ -1033,32 +1098,42 @@ class Database:
         pool = await self.get_pool()
         async with pool.acquire() as conn:
             row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1", user_id)
-            return self._row_to_user(row) if row else None
+            if not row:
+                return None
+            user = self._row_to_user(row)
+            regen_user, updates = self._apply_regen(user)
+            if updates:
+                await self.save_user_fields(user_id, updates)
+            return regen_user
 
     async def get_all_users(self) -> List[Dict[str, Any]]:
         pool = await self.get_pool()
+        now = time.time()
         async with pool.acquire() as conn:
             rows = await conn.fetch("SELECT * FROM users")
-            return [self._row_to_user(r) for r in rows]
+            out: List[Dict[str, Any]] = []
+            for r in rows:
+                u, _ = self._apply_regen(self._row_to_user(r), now)
+                out.append(u)
+            return out
 
     async def save_user_fields(self, user_id: int, fields: Dict[str, Any]) -> None:
         if not fields:
             return
         pool = await self.get_pool()
+        json_map = {
+            "inventory": "inventory_json",
+            "cars": "cars_json",
+            "houses": "houses_json",
+            "businesses": "businesses_json",
+            "biz_levels": "biz_levels_json",
+        }
         mapping: Dict[str, Any] = {}
         for k, v in fields.items():
-            if k == "inventory":
-                mapping["inventory_json"] = json.dumps(v, ensure_ascii=False)
-            elif k == "cars":
-                mapping["cars_json"] = json.dumps(v, ensure_ascii=False)
-            elif k == "houses":
-                mapping["houses_json"] = json.dumps(v, ensure_ascii=False)
-            elif k == "businesses":
-                mapping["businesses_json"] = json.dumps(v, ensure_ascii=False)
-            elif k == "biz_levels":
-                mapping["biz_levels_json"] = json.dumps(v, ensure_ascii=False)
-            elif k == "has_pass":
+            if k == "has_pass":
                 continue
+            if k in json_map:
+                mapping[json_map[k]] = json.dumps(v, ensure_ascii=False)
             else:
                 mapping[k] = v
 
@@ -1250,8 +1325,7 @@ class Database:
                 if float(eff["cd_mult"]) < best_cd_mult:
                     best_cd_mult = float(eff["cd_mult"])
 
-        total_pay_mult = level_mult * pass_mult * asset_mult * best_pay_mult
-        return total_pay_mult, best_cd_mult
+        return level_mult * pass_mult * asset_mult * best_pay_mult, best_cd_mult
 
     async def start_job_process(self, user_id: int, job_id: str) -> Tuple[bool, str, float, Optional[str]]:
         job = JOBS.get(job_id)
@@ -1261,6 +1335,11 @@ class Database:
         user = await self.get_user(user_id)
         if not user:
             return False, "❌ Профиль не найден.", 0.0, None
+
+        now = time.time()
+        if user.get("active_job_id") and float(user.get("active_job_ends_at") or 0.0) > now:
+            rem = int(float(user["active_job_ends_at"]) - now)
+            return False, f"⏳ У вас уже идёт смена! Осталось ~{rem} сек.", 0.0, None
 
         lvl = int(user["level"])
         req_lvl = int(job["req_level"])
@@ -1272,16 +1351,13 @@ class Database:
 
         is_basic = job.get("tier") == "basic"
         cost = int(job["energy"])
-        if is_basic:
-            if int(user["energy"]) < cost:
-                return False, f"❌ Недостаточно жёлтой энергии (нужно {cost}).", 0.0, None
-        else:
-            if int(user["stamina"]) < cost:
-                return False, f"❌ Недостаточно голубой выносливости (нужно {cost}).", 0.0, None
+        if is_basic and int(user["energy"]) < cost:
+            return False, f"❌ Недостаточно энергии (нужно {cost}).", 0.0, None
+        if not is_basic and int(user["stamina"]) < cost:
+            return False, f"❌ Недостаточно выносливости (нужно {cost}).", 0.0, None
 
         _, cd_mult = self._calc_work_bonus_multiplier(user, job_id)
         actual_duration = max(0.0, round(float(job["duration_sec"]) * cd_mult, 2))
-        now = time.time()
 
         updates: Dict[str, Any] = {
             "hp": max(0, int(user["hp"]) - int(job.get("hp_loss", 1))),
@@ -1319,7 +1395,7 @@ class Database:
         drop_chance = float(job.get("drop_chance", 0.0))
         if rolled_success and drop_res and drop_res in RESOURCES and drop_chance > 0:
             if random.uniform(0.0, 100.0) <= drop_chance:
-                inv[drop_res] = int(inv.get(drop_res, 0)) + 1
+                inv = _adjust_count_map(inv, str(drop_res), 1)
                 dropped_text = f"\n🎁 Выпало: <b>{RESOURCES[drop_res]['name']}</b> (+1)"
 
         xp_gain = int(job.get("xp_gain", 20))
@@ -1329,16 +1405,15 @@ class Database:
         new_xp = int(user["xp"]) + xp_gain
         old_lvl = int(user["level"])
         new_lvl = compute_level_from_xp(new_xp)
+        lvl_line = f"\n🎉 Повышение уровня: <b>{old_lvl} → {new_lvl}</b>!" if new_lvl > old_lvl else ""
 
         if not rolled_success:
             fail_pay = round(random.uniform(float(job["pay_min"]) * 0.2, float(job["pay_max"]) * 0.35) * pay_mult, 2)
-            new_rub = round(float(user["rub"]) + fail_pay, 2)
-            new_earned = round(float(user["earned_rub"]) + fail_pay, 2)
             await self.save_user_fields(
                 user_id,
                 {
-                    "rub": new_rub,
-                    "earned_rub": new_earned,
+                    "rub": round(float(user["rub"]) + fail_pay, 2),
+                    "earned_rub": round(float(user["earned_rub"]) + fail_pay, 2),
                     "xp": new_xp,
                     "level": new_lvl,
                     "active_job_id": "",
@@ -1346,7 +1421,6 @@ class Database:
                     "inventory": inv,
                 },
             )
-            lvl_line = f"\n🎉 Повышение уровня: <b>{old_lvl} → {new_lvl}</b>!" if new_lvl > old_lvl else ""
             return False, (
                 f"⚠️ <b>Смена на работе «{job['name']}» прошла со сбоем</b>\n"
                 f"💵 Выплачено: <b>+{fail_pay:,.2f} ₽</b> · ✨ Опыт: <b>+{xp_gain} XP</b>{dropped_text}{lvl_line}"
@@ -1354,8 +1428,6 @@ class Database:
 
         base_pay = random.uniform(float(job["pay_min"]), float(job["pay_max"]))
         final_pay = round(base_pay * pay_mult, 2)
-        new_rub = round(float(user["rub"]) + final_pay, 2)
-        new_earned = round(float(user["earned_rub"]) + final_pay, 2)
 
         lim_biz_id = JOB_TO_LIMITED_BIZ.get(job_id)
         if lim_biz_id:
@@ -1364,8 +1436,8 @@ class Database:
         await self.save_user_fields(
             user_id,
             {
-                "rub": new_rub,
-                "earned_rub": new_earned,
+                "rub": round(float(user["rub"]) + final_pay, 2),
+                "earned_rub": round(float(user["earned_rub"]) + final_pay, 2),
                 "xp": new_xp,
                 "level": new_lvl,
                 "active_job_id": "",
@@ -1373,7 +1445,6 @@ class Database:
                 "inventory": inv,
             },
         )
-        lvl_line = f"\n🎉 Новый уровень: <b>{old_lvl} → {new_lvl}</b>!" if new_lvl > old_lvl else ""
         return True, (
             f"✅ <b>Смена завершена — {job['emoji']} {job['name']}</b>\n"
             f"💵 Заработано: <b>+{final_pay:,.2f} ₽</b>\n"
@@ -1423,12 +1494,9 @@ class Database:
                     )
                 elif category == "house":
                     houses = dict(user.get("houses") or {})
-                    have = int(houses.get(item_id, 0))
-                    if have < qty or item_id not in HOUSES:
+                    if int(houses.get(item_id, 0)) < qty or item_id not in HOUSES:
                         return False, "❌ Недостаточно домов."
-                    houses[item_id] = have - qty
-                    if houses[item_id] <= 0:
-                        houses.pop(item_id, None)
+                    houses = _adjust_count_map(houses, item_id, -qty)
                     item_name = f"🏠 {HOUSES[item_id]['class_name']}"
                     await conn.execute(
                         "UPDATE users SET houses_json = $1 WHERE user_id = $2",
@@ -1437,14 +1505,11 @@ class Database:
                     )
                 else:
                     inv = dict(user.get("inventory") or {})
-                    have = int(inv.get(item_id, 0))
-                    if have < qty:
+                    if int(inv.get(item_id, 0)) < qty:
                         return False, "❌ Недостаточно предметов в инвентаре."
                     cat = get_all_items_catalog()
                     item_name = cat.get(item_id, {}).get("name", item_id)
-                    inv[item_id] = have - qty
-                    if inv[item_id] <= 0:
-                        inv.pop(item_id, None)
+                    inv = _adjust_count_map(inv, item_id, -qty)
                     await conn.execute(
                         "UPDATE users SET inventory_json = $1 WHERE user_id = $2",
                         json.dumps(inv, ensure_ascii=False),
@@ -1478,8 +1543,12 @@ class Database:
                 if int(lot["seller_id"]) != user_id:
                     return False, "❌ Это не ваш лот."
 
+                seller_row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", user_id)
+                if not seller_row:
+                    return False, "❌ Профиль продавца не найден."
+
                 await conn.execute("DELETE FROM market_listings WHERE listing_id = $1", listing_id)
-                seller = self._row_to_user(await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", user_id))
+                seller = self._row_to_user(seller_row)
                 cat_kind = str(lot["category"])
                 item_id = str(lot["item_id"])
                 qty = int(lot["qty"])
@@ -1489,12 +1558,10 @@ class Database:
                     cars.append(item_id)
                     await conn.execute("UPDATE users SET cars_json = $1 WHERE user_id = $2", json.dumps(cars, ensure_ascii=False), user_id)
                 elif cat_kind == "house":
-                    houses = dict(seller.get("houses") or {})
-                    houses[item_id] = int(houses.get(item_id, 0)) + qty
+                    houses = _adjust_count_map(seller.get("houses") or {}, item_id, qty)
                     await conn.execute("UPDATE users SET houses_json = $1 WHERE user_id = $2", json.dumps(houses, ensure_ascii=False), user_id)
                 else:
-                    inv = dict(seller.get("inventory") or {})
-                    inv[item_id] = int(inv.get(item_id, 0)) + qty
+                    inv = _adjust_count_map(seller.get("inventory") or {}, item_id, qty)
                     await conn.execute("UPDATE users SET inventory_json = $1 WHERE user_id = $2", json.dumps(inv, ensure_ascii=False), user_id)
 
         return True, f"↩️ Лот <b>#{listing_id}</b> снят с продажи и возвращён вам."
@@ -1520,7 +1587,6 @@ class Database:
 
                 fee = round(price * MARKET_FEE_RATE, 2)
                 payout = round(price - fee, 2)
-
                 cat_kind = str(lot["category"])
                 item_id = str(lot["item_id"])
                 qty = int(lot["qty"])
@@ -1535,8 +1601,7 @@ class Database:
                         buyer_id,
                     )
                 elif cat_kind == "house":
-                    houses = dict(buyer.get("houses") or {})
-                    houses[item_id] = int(houses.get(item_id, 0)) + qty
+                    houses = _adjust_count_map(buyer.get("houses") or {}, item_id, qty)
                     await conn.execute(
                         "UPDATE users SET rub = ROUND((rub - $1)::numeric, 2), houses_json = $2 WHERE user_id = $3",
                         price,
@@ -1544,8 +1609,7 @@ class Database:
                         buyer_id,
                     )
                 else:
-                    inv = dict(buyer.get("inventory") or {})
-                    inv[item_id] = int(inv.get(item_id, 0)) + qty
+                    inv = _adjust_count_map(buyer.get("inventory") or {}, item_id, qty)
                     await conn.execute(
                         "UPDATE users SET rub = ROUND((rub - $1)::numeric, 2), inventory_json = $2 WHERE user_id = $3",
                         price,
@@ -1584,8 +1648,7 @@ class Database:
         if not (RENTAL_MIN_HOURS <= duration_hours <= RENTAL_MAX_HOURS):
             return False, f"❌ Срок аренды должен быть от <b>{RENTAL_MIN_HOURS}</b> до <b>{RENTAL_MAX_HOURS}</b> часов."
 
-        cat = get_all_items_catalog()
-        meta = cat.get(item_id)
+        meta = get_all_items_catalog().get(item_id)
         if not meta or meta.get("kind") != "craft":
             return False, "❌ В аренду можно сдавать только крафт-предметы."
 
@@ -1600,10 +1663,7 @@ class Database:
                 if int(inv.get(item_id, 0)) <= 0:
                     return False, "❌ У вас нет этого крафт-предмета."
 
-                inv[item_id] = int(inv[item_id]) - 1
-                if inv[item_id] <= 0:
-                    inv.pop(item_id, None)
-
+                inv = _adjust_count_map(inv, item_id, -1)
                 await conn.execute(
                     "UPDATE users SET inventory_json = $1 WHERE user_id = $2",
                     json.dumps(inv, ensure_ascii=False),
@@ -1649,10 +1709,7 @@ class Database:
                 if float(renter["rub"]) < total_cost:
                     return False, f"❌ Недостаточно рублей (нужно <b>{total_cost:,.2f} ₽</b>)."
 
-                inv = dict(renter.get("inventory") or {})
-                item_id = str(rent["item_id"])
-                inv[item_id] = int(inv.get(item_id, 0)) + 1
-
+                inv = _adjust_count_map(renter.get("inventory") or {}, str(rent["item_id"]), 1)
                 ends_at = now + int(rent["duration_hours"]) * 3600
                 await conn.execute(
                     "UPDATE users SET rub = ROUND((rub - $1)::numeric, 2), inventory_json = $2 WHERE user_id = $3",
@@ -1703,21 +1760,16 @@ class Database:
 
                     renter_row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", renter_id)
                     if renter_row:
-                        r_inv = dict(self._row_to_user(renter_row).get("inventory") or {})
-                        if int(r_inv.get(item_id, 0)) > 0:
-                            r_inv[item_id] = int(r_inv[item_id]) - 1
-                            if r_inv[item_id] <= 0:
-                                r_inv.pop(item_id, None)
-                            await conn.execute(
-                                "UPDATE users SET inventory_json = $1 WHERE user_id = $2",
-                                json.dumps(r_inv, ensure_ascii=False),
-                                renter_id,
-                            )
+                        r_inv = _adjust_count_map(self._row_to_user(renter_row).get("inventory") or {}, item_id, -1)
+                        await conn.execute(
+                            "UPDATE users SET inventory_json = $1 WHERE user_id = $2",
+                            json.dumps(r_inv, ensure_ascii=False),
+                            renter_id,
+                        )
 
                     owner_row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", owner_id)
                     if owner_row:
-                        o_inv = dict(self._row_to_user(owner_row).get("inventory") or {})
-                        o_inv[item_id] = int(o_inv.get(item_id, 0)) + 1
+                        o_inv = _adjust_count_map(self._row_to_user(owner_row).get("inventory") or {}, item_id, 1)
                         await conn.execute(
                             "UPDATE users SET inventory_json = $1 WHERE user_id = $2",
                             json.dumps(o_inv, ensure_ascii=False),
@@ -1758,9 +1810,7 @@ class Database:
                     biz_map = dict(user.get("businesses") or {})
                     if int(biz_map.get(item_id, 0)) <= 0:
                         return False, "❌ У вас нет этого лимитированного бизнеса."
-                    biz_map[item_id] = int(biz_map[item_id]) - 1
-                    if biz_map[item_id] <= 0:
-                        biz_map.pop(item_id, None)
+                    biz_map = _adjust_count_map(biz_map, item_id, -1)
                     item_name = f"{b_cfg['emoji']} {b_cfg['name']}"
                     await conn.execute(
                         "UPDATE users SET businesses_json = $1 WHERE user_id = $2",
@@ -1768,16 +1818,13 @@ class Database:
                         seller_id,
                     )
                 else:
-                    cat = get_all_items_catalog()
-                    meta = cat.get(item_id)
+                    meta = get_all_items_catalog().get(item_id)
                     if not meta or meta.get("kind") != "craft":
                         return False, "❌ На аукцион можно выставлять только крафт-предметы."
                     inv = dict(user.get("inventory") or {})
                     if int(inv.get(item_id, 0)) <= 0:
                         return False, "❌ У вас нет этого крафт-предмета."
-                    inv[item_id] = int(inv[item_id]) - 1
-                    if inv[item_id] <= 0:
-                        inv.pop(item_id, None)
+                    inv = _adjust_count_map(inv, item_id, -1)
                     item_name = f"🔨 {meta['name']}"
                     await conn.execute(
                         "UPDATE users SET inventory_json = $1 WHERE user_id = $2",
@@ -1876,8 +1923,7 @@ class Database:
         return True, f"✅ Ваша ставка <b>{amount:,.2f} {sym}</b> принята по лоту <b>#{auction_id}</b>!", seller_id, prev_bidder_id
 
     async def settle_expired_auctions(self) -> List[Dict[str, Any]]:
-        now_ms = time.time_ns() // 1_000_000
-        now_sec = now_ms / 1000.0
+        now_sec = time.time()
         notifications: List[Dict[str, Any]] = []
 
         pool = await self.get_pool()
@@ -1905,16 +1951,14 @@ class Database:
                         if seller_row:
                             seller = self._row_to_user(seller_row)
                             if item_type == "biz":
-                                biz_map = dict(seller.get("businesses") or {})
-                                biz_map[item_id] = int(biz_map.get(item_id, 0)) + 1
+                                biz_map = _adjust_count_map(seller.get("businesses") or {}, item_id, 1)
                                 await conn.execute(
                                     "UPDATE users SET businesses_json = $1 WHERE user_id = $2",
                                     json.dumps(biz_map, ensure_ascii=False),
                                     seller_id,
                                 )
                             else:
-                                inv = dict(seller.get("inventory") or {})
-                                inv[item_id] = int(inv.get(item_id, 0)) + 1
+                                inv = _adjust_count_map(seller.get("inventory") or {}, item_id, 1)
                                 await conn.execute(
                                     "UPDATE users SET inventory_json = $1 WHERE user_id = $2",
                                     json.dumps(inv, ensure_ascii=False),
@@ -1931,16 +1975,14 @@ class Database:
                         if winner_row:
                             winner = self._row_to_user(winner_row)
                             if item_type == "biz":
-                                biz_map = dict(winner.get("businesses") or {})
-                                biz_map[item_id] = int(biz_map.get(item_id, 0)) + 1
+                                biz_map = _adjust_count_map(winner.get("businesses") or {}, item_id, 1)
                                 await conn.execute(
                                     "UPDATE users SET businesses_json = $1 WHERE user_id = $2",
                                     json.dumps(biz_map, ensure_ascii=False),
                                     winner_id,
                                 )
                             else:
-                                inv = dict(winner.get("inventory") or {})
-                                inv[item_id] = int(inv.get(item_id, 0)) + 1
+                                inv = _adjust_count_map(winner.get("inventory") or {}, item_id, 1)
                                 await conn.execute(
                                     "UPDATE users SET inventory_json = $1 WHERE user_id = $2",
                                     json.dumps(inv, ensure_ascii=False),
