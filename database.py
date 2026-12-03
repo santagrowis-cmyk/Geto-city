@@ -21,6 +21,15 @@ MAX_ENERGY: int = 100
 START_STAMINA: int = 100
 MAX_STAMINA: int = 100
 
+# Восстановление энергии и выносливости: +1 ед. каждые 60 сек.
+ENERGY_REGEN_SEC: int = 60
+STAMINA_REGEN_SEC: int = 60
+
+# Срок жизни лимитированного бизнеса (14 дней) и кулдаун на повторную покупку того же лимита (21 день)
+LIMITED_BIZ_DURATION_SEC: int = 14 * 86400
+LIMITED_BIZ_COOLDOWN_SEC: int = 21 * 86400
+LIMITED_BIZ_AUCTION_REFUND_RATE: float = 0.50
+
 MAX_LEVEL: int = 20
 LEVEL_XP_THRESHOLDS: Dict[int, int] = {
     1: 0,
@@ -62,6 +71,7 @@ MONTH_PASS_DURATION_SEC: int = 30 * 86400
 CRAFT_NOTHING_CHANCE_PCT: float = 20.0
 CRAFT_PASS_NOTHING_CHANCE_PCT: float = 10.0
 MYTHIC_DROP_CHANCE_PCT: float = 0.25
+LEGENDARY_DROP_CHANCE_PCT: float = 1.00
 
 RARITIES_ORDER: List[str] = [
     "Обычный",
@@ -98,7 +108,7 @@ RENTAL_MAX_HOURS: int = 72
 AUCTION_DURATION_SEC: int = 48 * 3600
 AUCTION_MIN_OUTBID_MULT: float = 1.10
 
-# Бизнесы: 3 обычных (до 3 шт. на аккаунт) + 9 лимитированных (по 1 шт. на весь сервер)
+# Бизнесы: 3 обычных (до 3 шт. на аккаунт) + 3 лимитированных на витрине (1 шт. на сервер) + лоты работ на аукционе
 MAX_REGULAR_BIZ_PER_USER: int = 3
 MAX_BIZ_UPGRADE_LEVEL: int = 5
 MAX_ASSET_UPGRADE_LEVEL: int = 5
@@ -122,42 +132,52 @@ RESOURCES: Dict[str, Dict[str, Any]] = {
     "res_crystal": {"name": "Кристаллы", "sell_rub": 650.0},
 }
 
+BASIC_JOB_IDS: List[str] = ["job_mine", "job_factory", "job_farm"]
+ADVANCED_JOB_IDS: List[str] = [
+    "job_builder",
+    "job_mechanic",
+    "job_seeker",
+    "job_collector",
+    "job_dealer",
+    "job_hacker",
+]
+
 CRAFTABLE_JOBS: Dict[str, str] = {
-    "job_courier": "Курьер",
-    "job_miner": "Шахтёр",
+    "job_mine": "Шахта",
+    "job_factory": "Завод",
+    "job_farm": "Ферма",
     "job_builder": "Строитель",
     "job_mechanic": "Механик",
-    "job_electric": "Электрик",
-    "job_chef": "Шеф-повар",
-    "job_chemist": "Химик",
-    "job_engineer": "Инженер",
-    "job_architect": "Архитектор",
+    "job_seeker": "Тайнопоищик",
+    "job_collector": "Инкассатор",
+    "job_dealer": "Дилер",
+    "job_hacker": "Хакер",
 }
 
 JOB_EMOJI: Dict[str, str] = {
-    "job_courier": "📦",
-    "job_miner": "⛏",
+    "job_mine": "⛏",
+    "job_factory": "🏭",
+    "job_farm": "🌾",
     "job_builder": "🏗",
     "job_mechanic": "🔧",
-    "job_electric": "⚡️",
-    "job_chef": "👨‍🍳",
-    "job_chemist": "🧪",
-    "job_engineer": "⚙️",
-    "job_architect": "📐",
+    "job_seeker": "🕵️",
+    "job_collector": "🛡",
+    "job_dealer": "💼",
+    "job_hacker": "💻",
 }
 
 CRAFT_GRID_PATTERN: List[int] = [3, 3, 3]
 
 JOB_CRAFT_RECIPES: Dict[str, Dict[str, int]] = {
-    "job_courier": {"res_cloth": 3, "res_wood": 2},
-    "job_miner": {"res_ore": 4, "res_wood": 2},
+    "job_mine": {"res_ore": 4, "res_wood": 2},
+    "job_factory": {"res_parts": 4, "res_ore": 2},
+    "job_farm": {"res_cloth": 3, "res_wood": 2},
     "job_builder": {"res_wood": 5, "res_ore": 3},
-    "job_mechanic": {"res_parts": 4, "res_ore": 2},
-    "job_electric": {"res_parts": 3, "res_chem": 2},
-    "job_chef": {"res_cloth": 2, "res_chem": 3},
-    "job_chemist": {"res_chem": 5, "res_crystal": 1},
-    "job_engineer": {"res_parts": 5, "res_crystal": 2},
-    "job_architect": {"res_wood": 4, "res_parts": 4, "res_crystal": 2},
+    "job_mechanic": {"res_parts": 4, "res_chem": 2},
+    "job_seeker": {"res_cloth": 2, "res_crystal": 1},
+    "job_collector": {"res_parts": 3, "res_cloth": 2},
+    "job_dealer": {"res_chem": 3, "res_crystal": 1},
+    "job_hacker": {"res_parts": 5, "res_chem": 3, "res_crystal": 2},
 }
 
 JOB_CRAFT_NAMES: Dict[str, Dict[str, str]] = {
@@ -187,6 +207,22 @@ def make_job_craft_id(job_id: str, rarity: str) -> str:
     return f"craft_{job_id}_r{idx}"
 
 
+def get_craft_chances_pct(has_pass: bool = False) -> Dict[str, float]:
+    nothing_pct = CRAFT_PASS_NOTHING_CHANCE_PCT if has_pass else CRAFT_NOTHING_CHANCE_PCT
+    mythic_pct = MYTHIC_DROP_CHANCE_PCT
+    legendary_pct = LEGENDARY_DROP_CHANCE_PCT
+    rem_pct = max(0.0, 100.0 - nothing_pct - mythic_pct - legendary_pct)
+    return {
+        "Ничего": round(nothing_pct, 2),
+        "Обычный": round(rem_pct * 0.45, 2),
+        "Необычный": round(rem_pct * 0.30, 2),
+        "Редкий": round(rem_pct * 0.17, 2),
+        "Эпический": round(rem_pct * 0.08, 2),
+        "Легендарный": round(legendary_pct, 2),
+        "Мифический": round(mythic_pct, 2),
+    }
+
+
 def roll_craft_rarity(has_pass: bool = False) -> Optional[str]:
     nothing_chance = CRAFT_PASS_NOTHING_CHANCE_PCT if has_pass else CRAFT_NOTHING_CHANCE_PCT
     roll = random.uniform(0.0, 100.0)
@@ -194,7 +230,7 @@ def roll_craft_rarity(has_pass: bool = False) -> Optional[str]:
         return None
     if roll < nothing_chance + MYTHIC_DROP_CHANCE_PCT:
         return "Мифический"
-    if roll < nothing_chance + MYTHIC_DROP_CHANCE_PCT + 1.0:
+    if roll < nothing_chance + MYTHIC_DROP_CHANCE_PCT + LEGENDARY_DROP_CHANCE_PCT:
         return "Легендарный"
     rem_pool = ["Обычный", "Необычный", "Редкий", "Эпический"]
     weights = [45.0, 30.0, 17.0, 8.0]
@@ -202,53 +238,69 @@ def roll_craft_rarity(has_pass: bool = False) -> Optional[str]:
 
 
 JOBS: Dict[str, Dict[str, Any]] = {
-    "job_courier": {
-        "name": "Курьер",
-        "emoji": "📦",
+    "job_mine": {
+        "name": "Шахта",
+        "emoji": "⛏",
         "tier": "basic",
         "req_level": 1,
         "duration_sec": 12.0,
-        "pay_min": 900,
-        "pay_max": 1_500,
+        "pay_min": 1_000,
+        "pay_max": 1_700,
         "energy": 10,
-        "hp_loss": 2,
-        "xp_gain": 35,
-        "success_chance": 95.0,
-        "drop_res": "res_cloth",
-        "drop_chance": 35.0,
-        "desc": "Доставка заказов по городу. Быстрый старт и стабильный опыт.",
-    },
-    "job_miner": {
-        "name": "Шахтёр",
-        "emoji": "⛏",
-        "tier": "basic",
-        "req_level": 2,
-        "duration_sec": 18.0,
-        "pay_min": 1_500,
-        "pay_max": 2_400,
-        "energy": 15,
-        "hp_loss": 5,
-        "xp_gain": 55,
-        "success_chance": 90.0,
+        "hp_loss": 3,
+        "xp_gain": 40,
+        "success_chance": 93.0,
         "drop_res": "res_ore",
         "drop_chance": 40.0,
         "desc": "Добыча руды и стройматериалов в забое.",
     },
+    "job_factory": {
+        "name": "Завод",
+        "emoji": "🏭",
+        "tier": "basic",
+        "req_level": 2,
+        "duration_sec": 18.0,
+        "pay_min": 1_600,
+        "pay_max": 2_600,
+        "energy": 15,
+        "hp_loss": 5,
+        "xp_gain": 60,
+        "success_chance": 90.0,
+        "drop_res": "res_parts",
+        "drop_chance": 38.0,
+        "desc": "Сборка деталей и промышленная обработка.",
+    },
+    "job_farm": {
+        "name": "Ферма",
+        "emoji": "🌾",
+        "tier": "basic",
+        "req_level": 3,
+        "duration_sec": 22.0,
+        "pay_min": 2_200,
+        "pay_max": 3_500,
+        "energy": 18,
+        "hp_loss": 4,
+        "xp_gain": 80,
+        "success_chance": 92.0,
+        "drop_res": "res_cloth",
+        "drop_chance": 42.0,
+        "desc": "Выращивание культур, сырьё и текстиль.",
+    },
     "job_builder": {
         "name": "Строитель",
         "emoji": "🏗",
-        "tier": "basic",
+        "tier": "advanced",
         "req_level": 4,
         "duration_sec": 24.0,
-        "pay_min": 2_400,
-        "pay_max": 3_800,
-        "energy": 20,
-        "hp_loss": 8,
-        "xp_gain": 80,
+        "pay_min": 3_200,
+        "pay_max": 4_900,
+        "energy": 18,
+        "hp_loss": 7,
+        "xp_gain": 105,
         "success_chance": 88.0,
         "drop_res": "res_wood",
         "drop_chance": 40.0,
-        "desc": "Возведение каркасов и отделка объектов.",
+        "desc": "Возведение объектов и работа на стройплощадках.",
     },
     "job_mechanic": {
         "name": "Механик",
@@ -256,95 +308,79 @@ JOBS: Dict[str, Dict[str, Any]] = {
         "tier": "advanced",
         "req_level": 5,
         "duration_sec": 25.0,
-        "pay_min": 3_600,
-        "pay_max": 5_400,
-        "energy": 18,
+        "pay_min": 4_200,
+        "pay_max": 6_400,
+        "energy": 20,
         "hp_loss": 6,
-        "xp_gain": 105,
+        "xp_gain": 125,
         "success_chance": 88.0,
         "drop_res": "res_parts",
         "drop_chance": 38.0,
-        "desc": "Ремонт двигателей, подвески и редких деталей.",
+        "desc": "Тюнинг, диагностика и ремонт сложной техники.",
     },
-    "job_electric": {
-        "name": "Электрик",
-        "emoji": "⚡️",
+    "job_seeker": {
+        "name": "Тайнопоищик",
+        "emoji": "🕵️",
         "tier": "advanced",
         "req_level": 7,
         "duration_sec": 30.0,
-        "pay_min": 5_000,
-        "pay_max": 7_500,
+        "pay_min": 6_000,
+        "pay_max": 9_000,
         "energy": 22,
-        "hp_loss": 9,
-        "xp_gain": 135,
+        "hp_loss": 8,
+        "xp_gain": 160,
         "success_chance": 85.0,
-        "drop_res": "res_parts",
-        "drop_chance": 35.0,
-        "desc": "Монтаж высоковольтных линий и щитовых.",
+        "drop_res": "res_crystal",
+        "drop_chance": 26.0,
+        "desc": "Поиск редких находок, тайников и кристаллов.",
     },
-    "job_chef": {
-        "name": "Шеф-повар",
-        "emoji": "👨‍🍳",
+    "job_collector": {
+        "name": "Инкассатор",
+        "emoji": "🛡",
         "tier": "advanced",
         "req_level": 9,
-        "duration_sec": 30.0,
-        "pay_min": 6_800,
-        "pay_max": 9_800,
-        "energy": 20,
-        "hp_loss": 4,
-        "xp_gain": 165,
-        "success_chance": 90.0,
-        "drop_res": "res_chem",
+        "duration_sec": 32.0,
+        "pay_min": 8_200,
+        "pay_max": 12_200,
+        "energy": 24,
+        "hp_loss": 9,
+        "xp_gain": 195,
+        "success_chance": 85.0,
+        "drop_res": "res_cloth",
         "drop_chance": 32.0,
-        "desc": "Авторская кухня и банкеты высокого класса.",
+        "desc": "Перевозка ценностей и охрана маршрутов.",
     },
-    "job_chemist": {
-        "name": "Химик",
-        "emoji": "🧪",
+    "job_dealer": {
+        "name": "Дилер",
+        "emoji": "💼",
         "tier": "advanced",
-        "req_level": 11,
-        "duration_sec": 35.0,
-        "pay_min": 9_000,
-        "pay_max": 13_000,
-        "energy": 25,
-        "hp_loss": 10,
-        "xp_gain": 205,
+        "req_level": 12,
+        "duration_sec": 36.0,
+        "pay_min": 11_500,
+        "pay_max": 16_800,
+        "energy": 26,
+        "hp_loss": 8,
+        "xp_gain": 245,
         "success_chance": 84.0,
         "drop_res": "res_chem",
-        "drop_chance": 42.0,
-        "desc": "Синтез реагентов и редких составов в лаборатории.",
+        "drop_chance": 36.0,
+        "desc": "Крупные сделки и поставки редких составов.",
     },
-    "job_engineer": {
-        "name": "Инженер",
-        "emoji": "⚙️",
+    "job_hacker": {
+        "name": "Хакер",
+        "emoji": "💻",
         "tier": "advanced",
-        "req_level": 14,
-        "duration_sec": 40.0,
-        "pay_min": 12_500,
-        "pay_max": 18_000,
+        "req_level": 15,
+        "duration_sec": 42.0,
+        "pay_min": 16_000,
+        "pay_max": 24_000,
         "energy": 28,
-        "hp_loss": 8,
-        "xp_gain": 260,
-        "success_chance": 83.0,
-        "drop_res": "res_crystal",
-        "drop_chance": 28.0,
-        "desc": "Проектирование сложных узлов и кристаллических модулей.",
-    },
-    "job_architect": {
-        "name": "Архитектор",
-        "emoji": "📐",
-        "tier": "advanced",
-        "req_level": 17,
-        "duration_sec": 45.0,
-        "pay_min": 17_000,
-        "pay_max": 25_000,
-        "energy": 30,
         "hp_loss": 6,
-        "xp_gain": 340,
+        "xp_gain": 320,
         "success_chance": 82.0,
         "drop_res": "res_crystal",
-        "drop_chance": 35.0,
-        "desc": "Крупные градостроительные проекты премиум-сегмента.",
+        "drop_chance": 34.0,
+        "desc": "Взлом защищённых узлов и цифровые контракты.",
     },
 }
 
@@ -517,7 +553,6 @@ SHOP_CRAFT_ITEMS: Dict[str, Dict[str, Any]] = {
     for jid in CRAFTABLE_JOBS
 }
 
-# Магазин: кейсы, аптечки HP, бустеры энергии/выносливости, ускорители КД, крафт-паки
 SHOP_ITEMS: Dict[str, Dict[str, Any]] = {
     "case_auto": {
         "name": "Автокейс",
@@ -627,6 +662,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "name": "Уличный ларёк",
         "emoji": "🏪",
         "limited": False,
+        "auction_only": False,
         "price_rub": 45_000.0,
         "income_per_hr": 1_800.0,
         "desc": "Стабильный локальный бизнес.",
@@ -635,6 +671,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "name": "Кофейня у дома",
         "emoji": "☕️",
         "limited": False,
+        "auction_only": False,
         "price_rub": 95_000.0,
         "income_per_hr": 4_100.0,
         "desc": "Высокий поток посетителей по утрам и вечерам.",
@@ -643,15 +680,17 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "name": "Частная мастерская",
         "emoji": "🛠",
         "limited": False,
+        "auction_only": False,
         "price_rub": 180_000.0,
         "income_per_hr": 8_200.0,
         "desc": "Доходный сервисный цех.",
     },
-    # 9 лимитированных бизнесов (строго 1 шт. на весь сервер + казна)
+    # 3 лимитированных бизнеса на витрине (строго 1 шт. на сервер, срок 14 дней, кулдаун 21 день)
     "biz_bank": {
         "name": "Центральный Банк",
         "emoji": "🏦",
         "limited": True,
+        "auction_only": False,
         "price_rub": 1_500_000.0,
         "income_per_hr": 25_000.0,
         "desc": "Получает комиссии с банковских операций и переводов.",
@@ -660,6 +699,7 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "name": "Главный Маркет",
         "emoji": "🛍",
         "limited": True,
+        "auction_only": False,
         "price_rub": 1_100_000.0,
         "income_per_hr": 19_000.0,
         "desc": "Получает комиссию 5% со сделок на Маркете.",
@@ -668,72 +708,118 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "name": "Гранд Казино",
         "emoji": "🎰",
         "limited": True,
+        "auction_only": False,
         "price_rub": 1_350_000.0,
         "income_per_hr": 22_000.0,
         "desc": "Флагманское игорное заведение сервера.",
     },
-    "biz_port": {
-        "name": "Морской Порт",
-        "emoji": "⚓️",
+    # Бизнесы, привязанные к работам — только через Аукцион (срок 14 дней, кулдаун 21 день)
+    "biz_job_mine": {
+        "name": "Карьер «Шахта»",
+        "emoji": "⛏",
         "limited": True,
-        "price_rub": 950_000.0,
-        "income_per_hr": 16_500.0,
-        "desc": "Грузоперевозки и логистический хаб.",
+        "auction_only": True,
+        "job_id": "job_mine",
+        "price_rub": 750_000.0,
+        "income_per_hr": 13_000.0,
+        "desc": "Промышленный актив направления «Шахта».",
     },
-    "biz_factory": {
-        "name": "Тяжёлый Завод",
+    "biz_job_factory": {
+        "name": "Концерн «Завод»",
         "emoji": "🏭",
         "limited": True,
+        "auction_only": True,
+        "job_id": "job_factory",
         "price_rub": 880_000.0,
         "income_per_hr": 15_000.0,
-        "desc": "Крупное промышленное производство.",
+        "desc": "Промышленный актив направления «Завод».",
     },
-    "biz_tower": {
-        "name": "Бизнес-Башня",
-        "emoji": "🏙",
+    "biz_job_farm": {
+        "name": "Агрохолдинг «Ферма»",
+        "emoji": "🌾",
         "limited": True,
-        "price_rub": 820_000.0,
-        "income_per_hr": 14_000.0,
-        "desc": "Аренда офисов в деловом центре.",
-    },
-    "biz_studio": {
-        "name": "Медиа-Студия",
-        "emoji": "🎬",
-        "limited": True,
+        "auction_only": True,
+        "job_id": "job_farm",
         "price_rub": 680_000.0,
         "income_per_hr": 11_500.0,
-        "desc": "Производство контента и рекламы.",
+        "desc": "Агроактив направления «Ферма».",
     },
-    "biz_clinic": {
-        "name": "Частная Клиника",
-        "emoji": "🏥",
+    "biz_job_builder": {
+        "name": "Стройтрест «Строитель»",
+        "emoji": "🏗",
         "limited": True,
-        "price_rub": 740_000.0,
-        "income_per_hr": 12_500.0,
-        "desc": "Медицинский центр премиум-класса.",
+        "auction_only": True,
+        "job_id": "job_builder",
+        "price_rub": 820_000.0,
+        "income_per_hr": 14_000.0,
+        "desc": "Девелоперский актив направления «Строитель».",
     },
-    "biz_arena": {
-        "name": "Кибер-Арена",
-        "emoji": "🏟",
+    "biz_job_mechanic": {
+        "name": "Автоцентр «Механик»",
+        "emoji": "🔧",
         "limited": True,
-        "price_rub": 640_000.0,
-        "income_per_hr": 10_800.0,
-        "desc": "Турнирная площадка и развлекательный комплекс.",
+        "auction_only": True,
+        "job_id": "job_mechanic",
+        "price_rub": 790_000.0,
+        "income_per_hr": 13_500.0,
+        "desc": "Сервисный актив направления «Механик».",
+    },
+    "biz_job_seeker": {
+        "name": "Бюро «Тайнопоищик»",
+        "emoji": "🕵️",
+        "limited": True,
+        "auction_only": True,
+        "job_id": "job_seeker",
+        "price_rub": 860_000.0,
+        "income_per_hr": 14_800.0,
+        "desc": "Экспедиционный актив направления «Тайнопоищик».",
+    },
+    "biz_job_collector": {
+        "name": "Бронепарк «Инкассатор»",
+        "emoji": "🛡",
+        "limited": True,
+        "auction_only": True,
+        "job_id": "job_collector",
+        "price_rub": 950_000.0,
+        "income_per_hr": 16_500.0,
+        "desc": "Охранно-транспортный актив направления «Инкассатор».",
+    },
+    "biz_job_dealer": {
+        "name": "Синдикат «Дилер»",
+        "emoji": "💼",
+        "limited": True,
+        "auction_only": True,
+        "job_id": "job_dealer",
+        "price_rub": 1_050_000.0,
+        "income_per_hr": 18_000.0,
+        "desc": "Торговый актив направления «Дилер».",
+    },
+    "biz_job_hacker": {
+        "name": "Дата-центр «Хакер»",
+        "emoji": "💻",
+        "limited": True,
+        "auction_only": True,
+        "job_id": "job_hacker",
+        "price_rub": 1_200_000.0,
+        "income_per_hr": 20_500.0,
+        "desc": "Кибер-актив направления «Хакер».",
     },
 }
 
 STOREFRONT_BIZ_IDS: List[str] = ["biz_kiosk", "biz_cafe", "biz_workshop"]
-LIMITED_BIZ_IDS: List[str] = [
-    "biz_bank",
-    "biz_market",
-    "biz_casino",
-    "biz_port",
-    "biz_factory",
-    "biz_tower",
-    "biz_studio",
-    "biz_clinic",
-    "biz_arena",
+STOREFRONT_LIMITED_BIZ_IDS: List[str] = ["biz_bank", "biz_market", "biz_casino"]
+AUCTION_JOB_BIZ_IDS: List[str] = [
+    "biz_job_mine",
+    "biz_job_factory",
+    "biz_job_farm",
+    "biz_job_builder",
+    "biz_job_mechanic",
+    "biz_job_seeker",
+    "biz_job_collector",
+    "biz_job_dealer",
+    "biz_job_hacker",
 ]
+LIMITED_BIZ_IDS: List[str] = STOREFRONT_LIMITED_BIZ_IDS + AUCTION_JOB_BIZ_IDS
 
 # ==================== КВЕСТЫ ====================
 
@@ -891,8 +977,10 @@ class Database:
                     max_hp INTEGER NOT NULL DEFAULT 100,
                     energy INTEGER NOT NULL DEFAULT 100,
                     max_energy INTEGER NOT NULL DEFAULT 100,
+                    last_energy_ts DOUBLE PRECISION NOT NULL DEFAULT 0.0,
                     stamina INTEGER NOT NULL DEFAULT 100,
                     max_stamina INTEGER NOT NULL DEFAULT 100,
+                    last_stamina_ts DOUBLE PRECISION NOT NULL DEFAULT 0.0,
                     level INTEGER NOT NULL DEFAULT 1,
                     xp INTEGER NOT NULL DEFAULT 0,
                     auto_pity INTEGER NOT NULL DEFAULT 0,
@@ -911,7 +999,10 @@ class Database:
                     houses_json TEXT NOT NULL DEFAULT '{}',
                     asset_upgrades_json TEXT NOT NULL DEFAULT '{}',
                     businesses_json TEXT NOT NULL DEFAULT '{}',
-                    biz_levels_json TEXT NOT NULL DEFAULT '{}'
+                    biz_levels_json TEXT NOT NULL DEFAULT '{}',
+                    biz_acquired_json TEXT NOT NULL DEFAULT '{}',
+                    biz_auction_paid_json TEXT NOT NULL DEFAULT '{}',
+                    biz_cooldowns_json TEXT NOT NULL DEFAULT '{}'
                 );
 
                 CREATE TABLE IF NOT EXISTS biz_treasury (
@@ -1008,8 +1099,44 @@ class Database:
                     "INSERT INTO biz_treasury (biz_id, balance_rub) VALUES ($1, 0.0) ON CONFLICT (biz_id) DO NOTHING",
                     bid,
                 )
+            await self._seed_job_auctions(conn)
+
+    async def _seed_job_auctions(self, conn: asyncpg.Connection) -> None:
+        now = time.time()
+        owned_any: set[str] = set()
+        rows = await conn.fetch("SELECT businesses_json FROM users")
+        for r in rows:
+            b_map = json.loads(r["businesses_json"] or "{}")
+            for bid, cnt in b_map.items():
+                if int(cnt or 0) > 0:
+                    owned_any.add(str(bid))
+
+        for bid in AUCTION_JOB_BIZ_IDS:
+            if bid in owned_any:
+                continue
+            existing = await conn.fetchrow(
+                "SELECT 1 FROM auctions WHERE status = 'active' AND item_type = 'biz' AND item_id = $1",
+                bid,
+            )
+            if existing:
+                continue
+            cfg = BUSINESSES.get(bid)
+            if not cfg:
+                continue
+            start_p = round(float(cfg["price_rub"]) * 0.6, 2)
+            await conn.execute(
+                """
+                INSERT INTO auctions (seller_id, item_type, item_id, item_name, currency, min_price, current_bid, ends_at, status)
+                VALUES (0, 'biz', $1, $2, 'RUB', $3, 0.0, $4, 'active')
+                """,
+                bid,
+                f"{cfg['emoji']} {cfg['name']}",
+                start_p,
+                now + AUCTION_DURATION_SEC,
+            )
 
     async def _migrate_tables(self, conn: asyncpg.Connection) -> None:
+        now = time.time()
         user_cols = {
             "username": "TEXT NOT NULL DEFAULT ''",
             "full_name": "TEXT NOT NULL DEFAULT 'Игрок'",
@@ -1023,8 +1150,10 @@ class Database:
             "max_hp": f"INTEGER NOT NULL DEFAULT {MAX_HP}",
             "energy": f"INTEGER NOT NULL DEFAULT {START_ENERGY}",
             "max_energy": f"INTEGER NOT NULL DEFAULT {MAX_ENERGY}",
+            "last_energy_ts": f"DOUBLE PRECISION NOT NULL DEFAULT {now}",
             "stamina": f"INTEGER NOT NULL DEFAULT {START_STAMINA}",
             "max_stamina": f"INTEGER NOT NULL DEFAULT {MAX_STAMINA}",
+            "last_stamina_ts": f"DOUBLE PRECISION NOT NULL DEFAULT {now}",
             "level": "INTEGER NOT NULL DEFAULT 1",
             "xp": "INTEGER NOT NULL DEFAULT 0",
             "auto_pity": "INTEGER NOT NULL DEFAULT 0",
@@ -1044,6 +1173,9 @@ class Database:
             "asset_upgrades_json": "TEXT NOT NULL DEFAULT '{}'",
             "businesses_json": "TEXT NOT NULL DEFAULT '{}'",
             "biz_levels_json": "TEXT NOT NULL DEFAULT '{}'",
+            "biz_acquired_json": "TEXT NOT NULL DEFAULT '{}'",
+            "biz_auction_paid_json": "TEXT NOT NULL DEFAULT '{}'",
+            "biz_cooldowns_json": "TEXT NOT NULL DEFAULT '{}'",
         }
         for col, col_def in user_cols.items():
             await conn.execute(f"ALTER TABLE users ADD COLUMN IF NOT EXISTS {col} {col_def}")
@@ -1060,34 +1192,22 @@ class Database:
     def _decode_user_row(row: asyncpg.Record) -> Dict[str, Any]:
         d = dict(row)
         now = time.time()
-        try:
-            d["inventory"] = json.loads(d.get("inventory_json") or "{}")
-        except Exception:
-            d["inventory"] = {}
-        try:
-            d["cases"] = json.loads(d.get("cases_json") or "{}")
-        except Exception:
-            d["cases"] = {}
-        try:
-            d["cars"] = json.loads(d.get("cars_json") or "[]")
-        except Exception:
-            d["cars"] = []
-        try:
-            d["houses"] = json.loads(d.get("houses_json") or "{}")
-        except Exception:
-            d["houses"] = {}
-        try:
-            d["asset_upgrades"] = json.loads(d.get("asset_upgrades_json") or "{}")
-        except Exception:
-            d["asset_upgrades"] = {}
-        try:
-            d["businesses"] = json.loads(d.get("businesses_json") or "{}")
-        except Exception:
-            d["businesses"] = {}
-        try:
-            d["biz_levels"] = json.loads(d.get("biz_levels_json") or "{}")
-        except Exception:
-            d["biz_levels"] = {}
+        for key, col, default in [
+            ("inventory", "inventory_json", {}),
+            ("cases", "cases_json", {}),
+            ("cars", "cars_json", []),
+            ("houses", "houses_json", {}),
+            ("asset_upgrades", "asset_upgrades_json", {}),
+            ("businesses", "businesses_json", {}),
+            ("biz_levels", "biz_levels_json", {}),
+            ("biz_acquired", "biz_acquired_json", {}),
+            ("biz_auction_paid", "biz_auction_paid_json", {}),
+            ("biz_cooldowns", "biz_cooldowns_json", {}),
+        ]:
+            try:
+                d[key] = json.loads(d.get(col) or json.dumps(default))
+            except Exception:
+                d[key] = default
 
         pass_until = float(d.get("pass_until") or 0.0)
         d["has_pass"] = pass_until > now
@@ -1103,9 +1223,9 @@ class Database:
                 """
                 INSERT INTO users (
                     user_id, username, full_name, rub, usd, bank_rub, last_bank_ts,
-                    hp, max_hp, energy, max_energy, stamina, max_stamina
+                    hp, max_hp, energy, max_energy, last_energy_ts, stamina, max_stamina, last_stamina_ts
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
                 ON CONFLICT (user_id) DO UPDATE SET
                     username = CASE WHEN EXCLUDED.username <> '' THEN EXCLUDED.username ELSE users.username END,
                     full_name = CASE WHEN EXCLUDED.full_name <> '' THEN EXCLUDED.full_name ELSE users.full_name END
@@ -1121,11 +1241,17 @@ class Database:
                 MAX_HP,
                 START_ENERGY,
                 MAX_ENERGY,
+                now,
                 START_STAMINA,
                 MAX_STAMINA,
+                now,
             )
             row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1", int(user_id))
-        return self._decode_user_row(row) if row else {}
+        if not row:
+            return {}
+        await self.regen_vitals(int(user_id))
+        fresh = await self.get_user(int(user_id))
+        return fresh or self._decode_user_row(row)
 
     async def get_user(self, user_id: int) -> Optional[Dict[str, Any]]:
         pool = await self.get_pool()
@@ -1164,6 +1290,9 @@ class Database:
             "asset_upgrades": "asset_upgrades_json",
             "businesses": "businesses_json",
             "biz_levels": "biz_levels_json",
+            "biz_acquired": "biz_acquired_json",
+            "biz_auction_paid": "biz_auction_paid_json",
+            "biz_cooldowns": "biz_cooldowns_json",
         }
         prepared: Dict[str, Any] = {}
         for k, v in fields.items():
@@ -1177,6 +1306,71 @@ class Database:
         vals = [prepared[c] for c in cols]
         async with pool.acquire() as conn:
             await conn.execute(f"UPDATE users SET {assigns} WHERE user_id = $1", int(user_id), *vals)
+
+    async def regen_vitals(self, user_id: int) -> Dict[str, int]:
+        pool = await self.get_pool()
+        now = time.time()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    """
+                    SELECT energy, max_energy, last_energy_ts, stamina, max_stamina, last_stamina_ts
+                    FROM users WHERE user_id = $1 FOR UPDATE
+                    """,
+                    int(user_id),
+                )
+                if not row:
+                    return {"energy_next_sec": ENERGY_REGEN_SEC, "stamina_next_sec": STAMINA_REGEN_SEC}
+
+                en = int(row["energy"] or 0)
+                max_en = int(row["max_energy"] or MAX_ENERGY)
+                last_en_ts = float(row["last_energy_ts"] or 0.0)
+                if last_en_ts <= 0:
+                    last_en_ts = now
+
+                if en >= max_en:
+                    en = max_en
+                    last_en_ts = now
+                    en_next = ENERGY_REGEN_SEC
+                else:
+                    elapsed_e = max(0.0, now - last_en_ts)
+                    gain_e = int(elapsed_e // ENERGY_REGEN_SEC)
+                    if gain_e > 0:
+                        en = min(max_en, en + gain_e)
+                        last_en_ts = now if en >= max_en else (last_en_ts + gain_e * ENERGY_REGEN_SEC)
+                    en_next = ENERGY_REGEN_SEC if en >= max_en else max(1, int(ENERGY_REGEN_SEC - ((now - last_en_ts) % ENERGY_REGEN_SEC)))
+
+                st = int(row["stamina"] or 0)
+                max_st = int(row["max_stamina"] or MAX_STAMINA)
+                last_st_ts = float(row["last_stamina_ts"] or 0.0)
+                if last_st_ts <= 0:
+                    last_st_ts = now
+
+                if st >= max_st:
+                    st = max_st
+                    last_st_ts = now
+                    st_next = STAMINA_REGEN_SEC
+                else:
+                    elapsed_s = max(0.0, now - last_st_ts)
+                    gain_s = int(elapsed_s // STAMINA_REGEN_SEC)
+                    if gain_s > 0:
+                        st = min(max_st, st + gain_s)
+                        last_st_ts = now if st >= max_st else (last_st_ts + gain_s * STAMINA_REGEN_SEC)
+                    st_next = STAMINA_REGEN_SEC if st >= max_st else max(1, int(STAMINA_REGEN_SEC - ((now - last_st_ts) % STAMINA_REGEN_SEC)))
+
+                await conn.execute(
+                    """
+                    UPDATE users
+                    SET energy = $2, last_energy_ts = $3, stamina = $4, last_stamina_ts = $5
+                    WHERE user_id = $1
+                    """,
+                    int(user_id),
+                    en,
+                    last_en_ts,
+                    st,
+                    last_st_ts,
+                )
+        return {"energy_next_sec": en_next, "stamina_next_sec": st_next}
 
     async def adjust_balance(
         self,
@@ -2420,12 +2614,23 @@ class Database:
                     owned.pop(item_id, None)
                     lvls = dict(u.get("biz_levels") or {})
                     lvls.pop(item_id, None)
+                    acq = dict(u.get("biz_acquired") or {})
+                    acq.pop(item_id, None)
+                    paid = dict(u.get("biz_auction_paid") or {})
+                    paid.pop(item_id, None)
                     item_name = f"{b_cfg['emoji']} {b_cfg['name']}"
                     await conn.execute(
-                        "UPDATE users SET businesses_json = $2, biz_levels_json = $3 WHERE user_id = $1",
+                        """
+                        UPDATE users
+                        SET businesses_json = $2, biz_levels_json = $3,
+                            biz_acquired_json = $4, biz_auction_paid_json = $5
+                        WHERE user_id = $1
+                        """,
                         int(seller_id),
                         json.dumps(owned, ensure_ascii=False),
                         json.dumps(lvls, ensure_ascii=False),
+                        json.dumps(acq, ensure_ascii=False),
+                        json.dumps(paid, ensure_ascii=False),
                     )
                 elif item_type == "craft":
                     cat = get_all_items_catalog().get(item_id)
@@ -2474,8 +2679,20 @@ class Database:
                     return False, "❌ Аукцион не найден или уже завершён.", None, None
                 if float(lot["ends_at"]) <= now:
                     return False, "❌ Время торгов по этому лоту уже истекло.", None, None
-                if int(lot["seller_id"]) == int(bidder_id):
+                seller_id = int(lot["seller_id"])
+                if seller_id != 0 and seller_id == int(bidder_id):
                     return False, "❌ Нельзя делать ставку на собственный лот.", None, None
+
+                item_type = str(lot["item_type"])
+                item_id = str(lot["item_id"])
+                if item_type == "biz" and BUSINESSES.get(item_id, {}).get("limited"):
+                    b_row = await conn.fetchrow("SELECT biz_cooldowns_json FROM users WHERE user_id = $1 FOR UPDATE", int(bidder_id))
+                    if b_row:
+                        cds = json.loads(b_row["biz_cooldowns_json"] or "{}")
+                        cd_until = float(cds.get(item_id) or 0.0)
+                        if cd_until > now:
+                            rem_d = max(1, int((cd_until - now + 86399) // 86400))
+                            return False, f"❌ Вы уже владели этим лимитированным бизнесом. Повторная покупка доступна через <b>{rem_d} дн.</b>", None, None
 
                 curr = str(lot["currency"] or "RUB")
                 sym = "$" if curr == "USD" else "₽"
@@ -2537,18 +2754,19 @@ class Database:
 
                     if winner_id and win_bid > 0:
                         bal_col = "usd" if curr == "USD" else "rub"
-                        if bal_col == "rub":
-                            await conn.execute(
-                                "UPDATE users SET rub = ROUND((rub + $2)::numeric, 2), earned_rub = ROUND((earned_rub + $2)::numeric, 2) WHERE user_id = $1",
-                                seller_id,
-                                win_bid,
-                            )
-                        else:
-                            await conn.execute(
-                                "UPDATE users SET usd = ROUND((usd + $2)::numeric, 2) WHERE user_id = $1",
-                                seller_id,
-                                win_bid,
-                            )
+                        if seller_id > 0:
+                            if bal_col == "rub":
+                                await conn.execute(
+                                    "UPDATE users SET rub = ROUND((rub + $2)::numeric, 2), earned_rub = ROUND((earned_rub + $2)::numeric, 2) WHERE user_id = $1",
+                                    seller_id,
+                                    win_bid,
+                                )
+                            else:
+                                await conn.execute(
+                                    "UPDATE users SET usd = ROUND((usd + $2)::numeric, 2) WHERE user_id = $1",
+                                    seller_id,
+                                    win_bid,
+                                )
 
                         w_row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", winner_id)
                         if w_row:
@@ -2558,11 +2776,23 @@ class Database:
                                 owned[item_id] = 1
                                 lvls = dict(w.get("biz_levels") or {})
                                 lvls[item_id] = int(lvls.get(item_id, 1))
+                                acq = dict(w.get("biz_acquired") or {})
+                                acq[item_id] = now
+                                paid = dict(w.get("biz_auction_paid") or {})
+                                paid_rub = round(win_bid * RUB_PER_USD, 2) if curr == "USD" else win_bid
+                                paid[item_id] = paid_rub
                                 await conn.execute(
-                                    "UPDATE users SET businesses_json = $2, biz_levels_json = $3 WHERE user_id = $1",
+                                    """
+                                    UPDATE users
+                                    SET businesses_json = $2, biz_levels_json = $3,
+                                        biz_acquired_json = $4, biz_auction_paid_json = $5
+                                    WHERE user_id = $1
+                                    """,
                                     winner_id,
                                     json.dumps(owned, ensure_ascii=False),
                                     json.dumps(lvls, ensure_ascii=False),
+                                    json.dumps(acq, ensure_ascii=False),
+                                    json.dumps(paid, ensure_ascii=False),
                                 )
                             else:
                                 inv = dict(w.get("inventory") or {})
@@ -2570,37 +2800,130 @@ class Database:
                                 await conn.execute("UPDATE users SET inventory_json = $2 WHERE user_id = $1", winner_id, json.dumps(inv, ensure_ascii=False))
 
                         notes.append({"user_id": winner_id, "text": f"🏆 Вы выиграли аукцион по лоту <b>#{aid}</b> ({item_name}) за <b>{win_bid:,.2f} {sym}</b>!"})
-                        notes.append({"user_id": seller_id, "text": f"💰 Лот <b>#{aid}</b> ({item_name}) продан на аукционе за <b>{win_bid:,.2f} {sym}</b>!"})
+                        if seller_id > 0:
+                            notes.append({"user_id": seller_id, "text": f"💰 Лот <b>#{aid}</b> ({item_name}) продан на аукционе за <b>{win_bid:,.2f} {sym}</b>!"})
                     else:
-                        s_row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", seller_id)
-                        if s_row:
-                            s = self._decode_user_row(s_row)
-                            if item_type == "biz":
-                                owned = dict(s.get("businesses") or {})
-                                owned[item_id] = 1
-                                lvls = dict(s.get("biz_levels") or {})
-                                lvls[item_id] = int(lvls.get(item_id, 1))
-                                await conn.execute(
-                                    "UPDATE users SET businesses_json = $2, biz_levels_json = $3 WHERE user_id = $1",
-                                    seller_id,
-                                    json.dumps(owned, ensure_ascii=False),
-                                    json.dumps(lvls, ensure_ascii=False),
-                                )
-                            else:
-                                inv = dict(s.get("inventory") or {})
-                                inv[item_id] = int(inv.get(item_id, 0)) + 1
-                                await conn.execute("UPDATE users SET inventory_json = $2 WHERE user_id = $1", seller_id, json.dumps(inv, ensure_ascii=False))
-                        notes.append({"user_id": seller_id, "text": f"↩️ Аукцион по лоту <b>#{aid}</b> ({item_name}) завершился без ставок — лот возвращён."})
+                        if seller_id > 0:
+                            s_row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", seller_id)
+                            if s_row:
+                                s = self._decode_user_row(s_row)
+                                if item_type == "biz":
+                                    owned = dict(s.get("businesses") or {})
+                                    owned[item_id] = 1
+                                    lvls = dict(s.get("biz_levels") or {})
+                                    lvls[item_id] = int(lvls.get(item_id, 1))
+                                    acq = dict(s.get("biz_acquired") or {})
+                                    acq[item_id] = now
+                                    await conn.execute(
+                                        "UPDATE users SET businesses_json = $2, biz_levels_json = $3, biz_acquired_json = $4 WHERE user_id = $1",
+                                        seller_id,
+                                        json.dumps(owned, ensure_ascii=False),
+                                        json.dumps(lvls, ensure_ascii=False),
+                                        json.dumps(acq, ensure_ascii=False),
+                                    )
+                                else:
+                                    inv = dict(s.get("inventory") or {})
+                                    inv[item_id] = int(inv.get(item_id, 0)) + 1
+                                    await conn.execute("UPDATE users SET inventory_json = $2 WHERE user_id = $1", seller_id, json.dumps(inv, ensure_ascii=False))
+                            notes.append({"user_id": seller_id, "text": f"↩️ Аукцион по лоту <b>#{aid}</b> ({item_name}) завершился без ставок — лот возвращён."})
         return notes
 
-    # ==================== БИЗНЕСЫ ====================
+    # ==================== БИЗНЕСЫ И СЛЁТ ЧЕРЕЗ 14 ДНЕЙ ====================
+
+    async def process_expired_limited_businesses(self) -> List[Dict[str, Any]]:
+        pool = await self.get_pool()
+        now = time.time()
+        notes: List[Dict[str, Any]] = []
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                rows = await conn.fetch("SELECT * FROM users FOR UPDATE")
+                for row in rows:
+                    u = self._decode_user_row(row)
+                    uid = int(u["user_id"])
+                    owned = dict(u.get("businesses") or {})
+                    lvls = dict(u.get("biz_levels") or {})
+                    acq = dict(u.get("biz_acquired") or {})
+                    paid = dict(u.get("biz_auction_paid") or {})
+                    cds = dict(u.get("biz_cooldowns") or {})
+                    changed = False
+
+                    for bid in LIMITED_BIZ_IDS:
+                        if int(owned.get(bid, 0)) <= 0:
+                            continue
+                        acq_ts = float(acq.get(bid) or 0.0)
+                        if acq_ts <= 0:
+                            acq[bid] = now
+                            changed = True
+                            continue
+                        if (now - acq_ts) >= LIMITED_BIZ_DURATION_SEC:
+                            cfg = BUSINESSES.get(bid) or {}
+                            b_name = f"{cfg.get('emoji', '🏢')} {cfg.get('name', bid)}"
+
+                            t_row = await conn.fetchrow("SELECT balance_rub FROM biz_treasury WHERE biz_id = $1 FOR UPDATE", bid)
+                            tr_amt = round(float(t_row["balance_rub"] or 0.0), 2) if t_row else 0.0
+                            if tr_amt > 0:
+                                await conn.execute("UPDATE biz_treasury SET balance_rub = 0.0 WHERE biz_id = $1", bid)
+
+                            auc_bid_rub = float(paid.get(bid) or 0.0)
+                            refund_50 = round(auc_bid_rub * LIMITED_BIZ_AUCTION_REFUND_RATE, 2) if auc_bid_rub > 0 else 0.0
+                            total_payout = round(tr_amt + refund_50, 2)
+
+                            if total_payout > 0:
+                                await conn.execute(
+                                    "UPDATE users SET rub = ROUND((rub + $2)::numeric, 2), earned_rub = ROUND((earned_rub + $2)::numeric, 2) WHERE user_id = $1",
+                                    uid,
+                                    total_payout,
+                                )
+
+                            owned.pop(bid, None)
+                            lvls.pop(bid, None)
+                            acq.pop(bid, None)
+                            paid.pop(bid, None)
+                            cds[bid] = now + LIMITED_BIZ_COOLDOWN_SEC
+                            changed = True
+
+                            notes.append(
+                                {
+                                    "user_id": uid,
+                                    "text": (
+                                        f"⏳ Прошло 14 дней владения — лимитированный бизнес <b>{b_name}</b> слетел.\n"
+                                        f"💰 Возвращено на баланс: <b>+{total_payout:,.2f} ₽</b> "
+                                        f"(казна: <b>{tr_amt:,.2f} ₽</b> + 50% ставки аукциона: <b>{refund_50:,.2f} ₽</b>).\n"
+                                        f"🔒 Повторно купить именно этот бизнес можно будет через <b>21 день</b>."
+                                    ),
+                                }
+                            )
+
+                    if changed:
+                        await conn.execute(
+                            """
+                            UPDATE users
+                            SET businesses_json = $2, biz_levels_json = $3, biz_acquired_json = $4,
+                                biz_auction_paid_json = $5, biz_cooldowns_json = $6
+                            WHERE user_id = $1
+                            """,
+                            uid,
+                            json.dumps(owned, ensure_ascii=False),
+                            json.dumps(lvls, ensure_ascii=False),
+                            json.dumps(acq, ensure_ascii=False),
+                            json.dumps(paid, ensure_ascii=False),
+                            json.dumps(cds, ensure_ascii=False),
+                        )
+        await self._seed_job_auctions(await self.get_pool().acquire().__aenter__()) if False else None
+        pool2 = await self.get_pool()
+        async with pool2.acquire() as conn2:
+            await self._seed_job_auctions(conn2)
+        return notes
 
     async def buy_business(self, user_id: int, biz_id: str) -> Tuple[bool, str]:
         cfg = BUSINESSES.get(biz_id)
         if not cfg:
             return False, "❌ Бизнес не найден."
+        if cfg.get("auction_only"):
+            return False, "❌ Этот бизнес приобретается только через Аукцион."
         price = round(float(cfg["price_rub"]), 2)
         is_limited = bool(cfg.get("limited"))
+        now = time.time()
 
         pool = await self.get_pool()
         async with pool.acquire() as conn:
@@ -2614,8 +2937,15 @@ class Database:
 
                 owned = dict(u.get("businesses") or {})
                 lvls = dict(u.get("biz_levels") or {})
+                acq = dict(u.get("biz_acquired") or {})
+                cds = dict(u.get("biz_cooldowns") or {})
 
                 if is_limited:
+                    cd_until = float(cds.get(biz_id) or 0.0)
+                    if cd_until > now:
+                        rem_d = max(1, int((cd_until - now + 86399) // 86400))
+                        return False, f"❌ Вы уже владели этим лимитированным бизнесом. Повторно купить его можно через <b>{rem_d} дн.</b>"
+
                     all_rows = await conn.fetch("SELECT user_id, businesses_json FROM users")
                     for r in all_rows:
                         b_map = json.loads(r["businesses_json"] or "{}")
@@ -2629,6 +2959,7 @@ class Database:
                         return False, "❌ Этот лимитированный бизнес сейчас выставлен на аукцион."
                     owned[biz_id] = 1
                     lvls[biz_id] = int(lvls.get(biz_id, 1))
+                    acq[biz_id] = now
                 else:
                     cur_cnt = int(owned.get(biz_id, 0))
                     if cur_cnt >= MAX_REGULAR_BIZ_PER_USER:
@@ -2641,13 +2972,15 @@ class Database:
                     UPDATE users
                     SET rub = ROUND((rub - $2)::numeric, 2),
                         businesses_json = $3,
-                        biz_levels_json = $4
+                        biz_levels_json = $4,
+                        biz_acquired_json = $5
                     WHERE user_id = $1
                     """,
                     int(user_id),
                     price,
                     json.dumps(owned, ensure_ascii=False),
                     json.dumps(lvls, ensure_ascii=False),
+                    json.dumps(acq, ensure_ascii=False),
                 )
         return True, f"🏢 Вы приобрели <b>{cfg['emoji']} {cfg['name']}</b> за <b>{price:,.0f} ₽</b>!"
 
@@ -2682,22 +3015,28 @@ class Database:
                 )
         return True, f"📈 Бизнес <b>{cfg['name']}</b> прокачан до <b>{cur_lvl + 1} ур.</b> (-{cost:,.0f} ₽)!"
 
-    async def get_limited_businesses_overview(self) -> List[Dict[str, Any]]:
+    async def get_limited_businesses_overview(self, biz_ids: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+        target_ids = biz_ids if biz_ids is not None else STOREFRONT_LIMITED_BIZ_IDS
         users = await self.get_all_users()
+        now = time.time()
         owner_by_biz: Dict[str, Dict[str, Any]] = {}
         for u in users:
             owned = u.get("businesses") or {}
             lvls = u.get("biz_levels") or {}
-            for bid in LIMITED_BIZ_IDS:
+            acq = u.get("biz_acquired") or {}
+            for bid in target_ids:
                 if int(owned.get(bid, 0)) > 0:
+                    acq_ts = float(acq.get(bid) or now)
+                    left_sec = max(0.0, LIMITED_BIZ_DURATION_SEC - (now - acq_ts))
                     owner_by_biz[bid] = {
                         "owner_id": int(u["user_id"]),
                         "owner_name": str(u["full_name"]),
                         "level": int(lvls.get(bid, 1)),
+                        "left_sec": left_sec,
                     }
 
         out: List[Dict[str, Any]] = []
-        for bid in LIMITED_BIZ_IDS:
+        for bid in target_ids:
             cfg = BUSINESSES[bid]
             tr = await self.get_biz_treasury(bid)
             info = owner_by_biz.get(bid) or {}
@@ -2711,6 +3050,7 @@ class Database:
                     "owner_id": info.get("owner_id"),
                     "owner_name": info.get("owner_name"),
                     "level": info.get("level", 1),
+                    "left_sec": info.get("left_sec", 0.0),
                 }
             )
         return out
