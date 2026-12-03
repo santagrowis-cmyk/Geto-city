@@ -819,14 +819,6 @@ def _compute_level_from_xp(xp: int) -> int:
     return min(MAX_LEVEL, max(1, lvl))
 
 
-def _card_value(rank: int) -> int:
-    if rank == 1:
-        return 11
-    if rank >= 10:
-        return 10
-    return rank
-
-
 def _hand_total(cards: List[Tuple[int, str]]) -> Tuple[int, bool]:
     total = 0
     aces = 0
@@ -1008,6 +1000,50 @@ class Database:
                 );
                 """
             )
+
+            migrations = [
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT NOT NULL DEFAULT '';",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS full_name TEXT NOT NULL DEFAULT 'Игрок';",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'Гражданин';",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS rub DOUBLE PRECISION NOT NULL DEFAULT 15000.0;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS usd DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS bank_rub DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS last_bank_ts DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS earned_rub DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS level INTEGER NOT NULL DEFAULT 1;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS xp INTEGER NOT NULL DEFAULT 0;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS energy INTEGER NOT NULL DEFAULT 100;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS max_energy INTEGER NOT NULL DEFAULT 100;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS stamina INTEGER NOT NULL DEFAULT 100;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS max_stamina INTEGER NOT NULL DEFAULT 100;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS auto_pity INTEGER NOT NULL DEFAULT 0;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS house_pity INTEGER NOT NULL DEFAULT 0;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS case_shards INTEGER NOT NULL DEFAULT 0;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS pass_until DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS last_bonus_ts DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS bonus_streak INTEGER NOT NULL DEFAULT 0;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS cd_boost_charges INTEGER NOT NULL DEFAULT 0;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS cd_boost_mult DOUBLE PRECISION NOT NULL DEFAULT 1.0;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS active_job_id TEXT NOT NULL DEFAULT '';",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS active_job_started_at DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS active_job_ends_at DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS inventory_json TEXT NOT NULL DEFAULT '{}';",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS cases_json TEXT NOT NULL DEFAULT '{}';",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS cars_json TEXT NOT NULL DEFAULT '[]';",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS houses_json TEXT NOT NULL DEFAULT '{}';",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS asset_upgrades_json TEXT NOT NULL DEFAULT '{}';",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS businesses_json TEXT NOT NULL DEFAULT '{}';",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS biz_levels_json TEXT NOT NULL DEFAULT '{}';",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+                "ALTER TABLE limited_businesses ADD COLUMN IF NOT EXISTS owner_name TEXT NOT NULL DEFAULT '';",
+                "ALTER TABLE limited_businesses ADD COLUMN IF NOT EXISTS level INTEGER NOT NULL DEFAULT 1;",
+                "ALTER TABLE limited_businesses ADD COLUMN IF NOT EXISTS treasury_rub DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+                "ALTER TABLE limited_businesses ADD COLUMN IF NOT EXISTS owned_since DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+                "ALTER TABLE limited_businesses ADD COLUMN IF NOT EXISTS last_tick_ts DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+                "ALTER TABLE limited_businesses ADD COLUMN IF NOT EXISTS last_purchase_rub DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+            ]
+            for sql_mig in migrations:
+                await conn.execute(sql_mig)
 
             now = time.time()
             for bid in LIMITED_BIZ_IDS:
