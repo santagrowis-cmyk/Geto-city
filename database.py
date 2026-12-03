@@ -949,26 +949,26 @@ class Database:
     def _row_to_user(self, row: asyncpg.Record) -> Dict[str, Any]:
         now = time.time()
         d = dict(row)
-        d["level"] = int(d.get("level") or 1)
-        d["xp"] = int(d.get("xp") or 0)
+        d["level"] = int(d.get("level") if d.get("level") is not None else 1)
+        d["xp"] = int(d.get("xp") if d.get("xp") is not None else 0)
         d["hp"] = int(d.get("hp") if d.get("hp") is not None else START_HP)
         d["max_hp"] = int(d.get("max_hp") if d.get("max_hp") is not None else MAX_HP)
-        d["rub"] = round(float(d.get("rub") or 0.0), 2)
-        d["usd"] = round(float(d.get("usd") or 0.0), 2)
-        d["bank_rub"] = round(float(d.get("bank_rub") or 0.0), 2)
-        d["earned_rub"] = round(float(d.get("earned_rub") or d["rub"]), 2)
-        d["cups"] = int(d.get("cups") or 0)
+        d["rub"] = round(float(d.get("rub") if d.get("rub") is not None else 0.0), 2)
+        d["usd"] = round(float(d.get("usd") if d.get("usd") is not None else 0.0), 2)
+        d["bank_rub"] = round(float(d.get("bank_rub") if d.get("bank_rub") is not None else 0.0), 2)
+        d["earned_rub"] = round(float(d.get("earned_rub") if d.get("earned_rub") is not None else d["rub"]), 2)
+        d["cups"] = int(d.get("cups") if d.get("cups") is not None else 0)
         d["energy"] = int(d.get("energy") if d.get("energy") is not None else START_ENERGY)
-        d["max_energy"] = int(d.get("max_energy") or START_ENERGY)
-        d["energy_ts"] = float(d.get("energy_ts") or now)
+        d["max_energy"] = int(d.get("max_energy") if d.get("max_energy") is not None else START_ENERGY)
+        d["energy_ts"] = float(d.get("energy_ts") if d.get("energy_ts") is not None else now)
         d["stamina"] = int(d.get("stamina") if d.get("stamina") is not None else START_STAMINA)
-        d["max_stamina"] = int(d.get("max_stamina") or START_STAMINA)
-        d["stamina_ts"] = float(d.get("stamina_ts") or now)
-        d["pass_until"] = float(d.get("pass_until") or 0.0)
+        d["max_stamina"] = int(d.get("max_stamina") if d.get("max_stamina") is not None else START_STAMINA)
+        d["stamina_ts"] = float(d.get("stamina_ts") if d.get("stamina_ts") is not None else now)
+        d["pass_until"] = float(d.get("pass_until") if d.get("pass_until") is not None else 0.0)
         d["has_pass"] = d["pass_until"] > now
-        d["last_bank_ts"] = float(d.get("last_bank_ts") or now)
+        d["last_bank_ts"] = float(d.get("last_bank_ts") if d.get("last_bank_ts") is not None else now)
         d["active_job_id"] = str(d.get("active_job_id") or "")
-        d["active_job_ends_at"] = float(d.get("active_job_ends_at") or 0.0)
+        d["active_job_ends_at"] = float(d.get("active_job_ends_at") if d.get("active_job_ends_at") is not None else 0.0)
         d["inventory"] = {
             str(k): int(v)
             for k, v in _decode_json_dict(d.get("inventory_json")).items()
@@ -1001,7 +1001,8 @@ class Database:
             if existing:
                 if username and existing["username"] != username:
                     await conn.execute("UPDATE users SET username = $1 WHERE user_id = $2", username, user_id)
-                return self._row_to_user(await conn.fetchrow("SELECT * FROM users WHERE user_id = $1", user_id))
+                updated = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1", user_id)
+                return self._row_to_user(updated)
 
             await conn.execute(
                 """
