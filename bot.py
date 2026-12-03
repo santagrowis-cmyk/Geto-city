@@ -76,6 +76,18 @@ BOT_TOKEN = (os.getenv("BOT_TOKEN") or "").strip()
 PASS_PRICE_USD_FIXED = 1000.0
 DAY_SEC = 86400.0
 
+LIMITED_BIZ_IDS: List[str] = [
+    "biz_bank",
+    "biz_casino",
+    "biz_market",
+    "biz_lim_builder",
+    "biz_lim_mechanic",
+    "biz_lim_trucker",
+    "biz_lim_collector",
+    "biz_lim_dealer",
+    "biz_lim_hacker",
+]
+
 CASES_CONFIG: Dict[str, Dict[str, Any]] = {
     "case_car_common": {
         "id": "case_car_common",
@@ -131,7 +143,6 @@ BIZ_UPGRADE_RULES: Dict[int, Tuple[float, float]] = {
     4: (20.0, 3.0),
 }
 
-# Состояние накопленной прибыли обычных бизнесов (в памяти + синхронизация при взаимодействии)
 BIZ_INCOME_STATE: Dict[int, Dict[str, Dict[str, Any]]] = {}
 
 db = Database()
@@ -307,6 +318,23 @@ def format_hours_only(seconds: float) -> str:
     return f"{hours} ч."
 
 
+def _calc_full_recovery_sec(
+    cur: int,
+    max_val: int,
+    ts: float,
+    interval_sec: int,
+    step: int,
+    now: float,
+) -> float:
+    if cur >= max_val or step <= 0 or interval_sec <= 0:
+        return 0.0
+    missing = max_val - cur
+    ticks_needed = (missing + step - 1) // step
+    elapsed_in_tick = max(0.0, (now - ts) % interval_sec)
+    rem_in_current_tick = (interval_sec - elapsed_in_tick) if elapsed_in_tick > 0 else float(interval_sec)
+    return rem_in_current_tick + max(0, ticks_needed - 1) * interval_sec
+
+
 async def sync_user_bars(user: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     if not user:
         return user
@@ -320,9 +348,12 @@ async def sync_user_bars(user: Optional[Dict[str, Any]]) -> Optional[Dict[str, A
     if cur_e < max_e:
         ticks_e = int(max(0.0, now - ts_e) // BASIC_ENERGY_INTERVAL_SEC)
         if ticks_e > 0:
-            updates["energy"] = min(max_e, cur_e + ticks_e * BASIC_ENERGY_STEP)
-            updates["energy_ts"] = ts_e + ticks_e * BASIC_ENERGY_INTERVAL_SEC
+            cur_e = min(max_e, cur_e + ticks_e * BASIC_ENERGY_STEP)
+            ts_e = ts_e + ticks_e * BASIC_ENERGY_INTERVAL_SEC
+            updates["energy"] = cur_e
+            updates["energy_ts"] = ts_e
     else:
+        ts_e = now
         updates["energy_ts"] = now
 
     cur_s = int(user.get("stamina", 0))
@@ -331,9 +362,12 @@ async def sync_user_bars(user: Optional[Dict[str, Any]]) -> Optional[Dict[str, A
     if cur_s < max_s:
         ticks_s = int(max(0.0, now - ts_s) // ADV_STAMINA_INTERVAL_SEC)
         if ticks_s > 0:
-            updates["stamina"] = min(max_s, cur_s + ticks_s * ADV_STAMINA_STEP)
-            updates["stamina_ts"] = ts_s + ticks_s * ADV_STAMINA_INTERVAL_SEC
+            cur_s = min(max_s, cur_s + ticks_s * ADV_STAMINA_STEP)
+            ts_s = ts_s + ticks_s * ADV_STAMINA_INTERVAL_SEC
+            updates["stamina"] = cur_s
+            updates["stamina_ts"] = ts_s
     else:
+        ts_s = now
         updates["stamina_ts"] = now
 
     if updates:
@@ -348,7 +382,6 @@ def _calc_biz_daily_income(bid: str, level: int, count: int) -> float:
     b = BUSINESSES.get(bid)
     if not b or count <= 0:
         return 0.0
-    # Окупаемость за 3 дня на 1 уровне: price_rub / 3 в день, с ростом на каждом уровне (+45% за уровень)
     base_daily = float(b["price_rub"]) / 3.0
     lvl_mult = 1.0 + max(0, level - 1) * 0.45
     return round(base_daily * lvl_mult * count, 2)
@@ -370,26 +403,43 @@ def _sync_biz_accrual(user_id: int, bid: str, level: int, count: int, now: Optio
     return entry
 
 
+def _current_capital_rub(u: Dict[str, Any]) -> float:
+    return round(float(u.get("rub") or 0.0) + float(u.get("bank_rub") or 0.0), 2)
+
+
 # ================= ПРОФИЛЬ =================
 
-async def _get_money_rank(user_id: int, user: Dict[str, Any]) -> Tuple[int, float]:
-    earned = float(user.get("earned_rub") or 0.0)
+async def _get_capital_rank(user_id: int, user: Dict[str, Any]) -> Tuple[int, float]:
+    cap = _current_capital_rub(user)
     try:
         users = await db.get_all_users()
-        sorted_u = sorted(users, key=lambda u: float(u.get("earned_rub") or 0.0), reverse=True)
+        sorted_u = sorted(users, key=_current_capital_rub, reverse=True)
         for idx, u in enumerate(sorted_u, start=1):
             if int(u["user_id"]) == user_id:
-                return idx, float(u.get("earned_rub") or earned)
+                return idx, _current_capital_rub(u)
     except Exception:
         pass
-    return 1, earned
+    return 1, cap
 
 
-def build_profile_view(user: Dict[str, Any], money_pos: int, money_val: float) -> Tuple[str, InlineKeyboardMarkup]:
+def build_profile_view(user: Dict[str, Any], cap_pos: int, cap_val: float) -> Tuple[str, InlineKeyboardMarkup]:
+    now = time.time()
     lvl = int(user["level"])
     xp = int(user["xp"])
     next_xp = LEVEL_XP_THRESHOLDS.get(min(MAX_LEVEL, lvl + 1), LEVEL_XP_THRESHOLDS[MAX_LEVEL])
     xp_str = f"{xp:,} / {next_xp:,} XP" if lvl < MAX_LEVEL else f"{xp:,} XP (МАКС)"
+
+    e_cur = int(user["energy"])
+    e_max = int(user["max_energy"])
+    e_ts = float(user.get("energy_ts") or now)
+    e_rem = _calc_full_recovery_sec(e_cur, e_max, e_ts, BASIC_ENERGY_INTERVAL_SEC, BASIC_ENERGY_STEP, now)
+    e_full_txt = "фулл" if e_rem <= 0 else f"фулл через {format_duration(e_rem)}"
+
+    s_cur = int(user["stamina"])
+    s_max = int(user["max_stamina"])
+    s_ts = float(user.get("stamina_ts") or now)
+    s_rem = _calc_full_recovery_sec(s_cur, s_max, s_ts, ADV_STAMINA_INTERVAL_SEC, ADV_STAMINA_STEP, now)
+    s_full_txt = "фулл" if s_rem <= 0 else f"фулл через {format_duration(s_rem)}"
 
     catalog = get_all_items_catalog()
     inv_items = [
@@ -403,13 +453,13 @@ def build_profile_view(user: Dict[str, Any], money_pos: int, money_val: float) -
         f"👤 <b>{user['full_name']}</b> · ID: <code>{user['user_id']}</code>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"🎖 Уровень: <b>{lvl}</b> ({xp_str}) · ❤️ HP: <b>{user['hp']}/{user['max_hp']}</b>\n"
-        f"Энергия: <b>{user['energy']}/{user['max_energy']}</b>\n"
+        f"Энергия: <b>{e_cur}/{e_max}</b> ({e_full_txt})\n"
         f"(для основных работ)\n"
-        f"Выносливость: <b>{user['stamina']}/{user['max_stamina']}</b>\n"
+        f"Выносливость: <b>{s_cur}/{s_max}</b> ({s_full_txt})\n"
         f"(для продвинутых работ)\n"
         f"💵 Рубли: <b>{float(user['rub']):,.2f} ₽</b> · 💲 Доллары: <b>{float(user['usd']):,.2f} $</b> · 🏦 В банке: <b>{float(user['bank_rub']):,.2f} ₽</b>\n\n"
         f"🎒 <b>Инвентарь:</b>\n{inv_block}\n\n"
-        f"💵 Рейтинг по деньгам: <b>#{money_pos}</b> (<b>{money_val:,.0f} ₽</b>)\n"
+        f"💵 Рейтинг по деньгам: <b>#{cap_pos}</b> (<b>{cap_val:,.0f} ₽</b>)\n"
         f"🔖 Статус игрока: <b>{user['status']}</b>\n\n"
         f"Доступные действия: «Изменить имя», «Меню», «Гайды», «Другие рейтинги» или «Обновить»."
     )
@@ -451,7 +501,7 @@ async def _load_profile_payload(user_id: int, username: str, full_name: str) -> 
             "inventory": {},
             "status": "Новичок",
         }
-    pos, val = await _get_money_rank(user_id, user)
+    pos, val = await _get_capital_rank(user_id, user)
     return build_profile_view(user, pos, val)
 
 
@@ -543,25 +593,51 @@ def _jobs_root_view(user: Dict[str, Any]) -> Tuple[str, InlineKeyboardMarkup]:
     e_cur, e_max = int(user["energy"]), int(user["max_energy"])
     s_cur, s_max = int(user["stamina"]), int(user["max_stamina"])
 
-    basic_list = "\n".join(
-        f"  {'✅' if lvl >= int(j['req_level']) else '❌'} {j['emoji']} <b>{j['name']}</b> (ур. {j['req_level']})"
-        for j in JOBS.values()
-        if j.get("tier") == "basic"
-    )
-    adv_list = "\n".join(
-        f"  {'✅' if lvl >= int(j['req_level']) else '❌'} {j['emoji']} <b>{j['name']}</b> (ур. {j['req_level']})"
-        for j in JOBS.values()
-        if j.get("tier") == "advanced"
-    )
+    basic_lines = []
+    for j in JOBS.values():
+        if j.get("tier") != "basic":
+            continue
+        req = int(j["req_level"])
+        need_e = int(j["energy"])
+        if lvl < req:
+            mark = "❌"
+            warn = f" (нужен {req} ур.)"
+        elif e_cur < need_e:
+            mark = "⚠️"
+            warn = " [не хватает энергии]"
+        else:
+            mark = "✅"
+            warn = ""
+        basic_lines.append(f"  {mark} {j['emoji']} <b>{j['name']}</b> (ур. {req}){warn}")
+
+    adv_lines = []
+    for j in JOBS.values():
+        if j.get("tier") != "advanced":
+            continue
+        req = int(j["req_level"])
+        need_s = int(j["energy"])
+        if lvl < req:
+            mark = "❌"
+            warn = f" (нужен {req} ур.)"
+        elif s_cur < need_s:
+            mark = "⚠️"
+            warn = " [не хватает выносливости]"
+        else:
+            mark = "✅"
+            warn = ""
+        adv_lines.append(f"  {mark} {j['emoji']} <b>{j['name']}</b> (ур. {req}){warn}")
+
+    e_alert = "\n⚠️ <b>Энергия закончилась!</b> Восстановление по +1 каждые 2 мин." if e_cur <= 0 else ""
+    s_alert = "\n⚠️ <b>Выносливость закончилась!</b> Восстановление по +1 каждые 3 мин." if s_cur <= 0 else ""
 
     text = (
         f"💼 <b>Работы</b> · Уровень: <b>{lvl}</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"🔹 <b>Основные работы</b> · Энергия: <b>{e_cur}/{e_max}</b>\n"
-        f"{basic_list}\n\n"
-        f"🔸 <b>Продвинутые работы</b> · Выносливость: <b>{s_cur}/{s_max}</b>\n"
-        f"{adv_list}\n\n"
-        f"Нажмите «Основные работы» или «Продвинутые работы», чтобы выбрать конкретную вакансию."
+        f"🔹 <b>Основные работы</b> · Энергия: <b>{e_cur}/{e_max}</b>{e_alert}\n"
+        + "\n".join(basic_lines)
+        + f"\n\n🔸 <b>Продвинутые работы</b> · Выносливость: <b>{s_cur}/{s_max}</b>{s_alert}\n"
+        + "\n".join(adv_lines)
+        + "\n\nНажмите «Основные работы» или «Продвинутые работы», чтобы выбрать конкретную вакансию."
     )
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
@@ -574,48 +650,77 @@ def _jobs_root_view(user: Dict[str, Any]) -> Tuple[str, InlineKeyboardMarkup]:
     return text, kb
 
 
-def _jobs_tier_view(tier: str, user_level: int) -> Tuple[str, InlineKeyboardMarkup]:
+def _jobs_tier_view(tier: str, user: Dict[str, Any]) -> Tuple[str, InlineKeyboardMarkup]:
+    lvl = int(user["level"])
+    e_cur = int(user["energy"])
+    s_cur = int(user["stamina"])
     title = "🔹 <b>Основные работы</b>" if tier == "basic" else "🔸 <b>Продвинутые работы</b>"
     rows: List[List[InlineKeyboardButton]] = []
     for jid, j in JOBS.items():
         if j.get("tier") == tier:
-            mark = "✅" if user_level >= int(j["req_level"]) else "❌"
+            req = int(j["req_level"])
+            need_res = int(j["energy"])
+            if lvl < req:
+                mark = "❌"
+            elif tier == "basic" and e_cur < need_res:
+                mark = "⚠️"
+            elif tier == "advanced" and s_cur < need_res:
+                mark = "⚠️"
+            else:
+                mark = "✅"
             rows.append([
                 InlineKeyboardButton(
-                    text=f"{mark} {j['emoji']} {j['name']} (ур. {j['req_level']})",
+                    text=f"{mark} {j['emoji']} {j['name']} (ур. {req})",
                     callback_data=f"jobs:open:{jid}",
                 )
             ])
     rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="nav:back")])
+    res_status = f"Энергия: <b>{e_cur}/{user['max_energy']}</b>" if tier == "basic" else f"Выносливость: <b>{s_cur}/{user['max_stamina']}</b>"
     return (
-        f"{title}\nВаш уровень: <b>{user_level}</b>\n"
+        f"{title}\nВаш уровень: <b>{lvl}</b> · {res_status}\n"
         f"Нажмите на кнопку работы ниже, чтобы посмотреть оплату, затраты и начать смену:",
         InlineKeyboardMarkup(inline_keyboard=rows),
     )
 
 
-def _job_detail_view(job: Dict[str, Any], user_level: int) -> Tuple[str, InlineKeyboardMarkup]:
+def _job_detail_view(job: Dict[str, Any], user: Dict[str, Any]) -> Tuple[str, InlineKeyboardMarkup]:
+    lvl = int(user["level"])
     req = int(job["req_level"])
-    can_work = user_level >= req
-    mark = "✅" if can_work else "❌"
-    res_label = "Энергия" if job.get("tier") == "basic" else "Выносливость"
+    is_basic = job.get("tier") == "basic"
+    res_cur = int(user["energy"]) if is_basic else int(user["stamina"])
+    res_need = int(job["energy"])
+    res_label = "Энергия" if is_basic else "Выносливость"
+
+    lvl_ok = lvl >= req
+    res_ok = res_cur >= res_need
+    can_work = lvl_ok and res_ok
+
+    if not lvl_ok:
+        mark = "❌"
+        status_note = f"\n❌ <b>Недоступно:</b> требуется <b>{req}</b> уровень (у вас {lvl})."
+    elif not res_ok:
+        mark = "⚠️"
+        status_note = f"\n⚠️ <b>Не хватает {res_label.lower()}!</b> Нужно <b>{res_need}</b>, у вас <b>{res_cur}</b>."
+    else:
+        mark = "✅"
+        status_note = f"\nНажмите «▶️ {job['action_label']}», чтобы выйти на смену."
+
     drop_txt = ""
     if job.get("drop_res") in RESOURCES and float(job.get("drop_chance", 0)) > 0:
         drop_txt = f"\n🎁 Шанс дропа: <b>{float(job['drop_chance']):g}%</b> — {RESOURCES[job['drop_res']]['name']}"
 
-    start_hint = f"\nНажмите «▶️ {job['action_label']}», чтобы выйти на смену." if can_work else f"\nТребуется <b>{req}</b> уровень для выхода на смену."
     text = (
         f"{mark} {job['emoji']} <b>{job['name']}</b> (треб. ур. <b>{req}</b>)\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"{job['desc']}\n\n"
         f"💵 Оплата: <b>{int(job['pay_min']):,} – {int(job['pay_max']):,} ₽</b>\n"
         f"⏱ Длительность: <b>{int(job['duration_sec'])} сек.</b> · ✨ <b>+{int(job['xp_gain'])} XP</b>\n"
-        f"Затраты {res_label}: <b>-{int(job['energy'])}</b> · ❤️ <b>-{int(job.get('hp_loss', 1))} HP</b>\n"
-        f"🎯 Шанс успеха: <b>{float(job['success_chance']):g}%</b>{drop_txt}{start_hint}"
+        f"Затраты {res_label}: <b>-{res_need}</b> (есть: <b>{res_cur}</b>) · ❤️ <b>-{int(job.get('hp_loss', 1))} HP</b>\n"
+        f"🎯 Шанс успеха: <b>{float(job['success_chance']):g}%</b>{drop_txt}{status_note}"
     )
-    rows: List[List[InlineKeyboardButton]] = []
-    if can_work:
-        rows.append([InlineKeyboardButton(text=f"▶️ {job['action_label']}", callback_data=f"jobs:run:{job['id']}")])
+    rows: List[List[InlineKeyboardButton]] = [
+        [InlineKeyboardButton(text=f"▶️ {job['action_label']}", callback_data=f"jobs:run:{job['id']}")]
+    ]
     rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="nav:back")])
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -679,9 +784,10 @@ async def cb_jobs_tier(cb: CallbackQuery) -> None:
         return
     tier = cb.data.split(":", 2)[2]
     user = await db.get_user(cb.from_user.id)
+    user = await sync_user_bars(user)
     if not user:
         return
-    text, kb = _jobs_tier_view(tier, int(user["level"]))
+    text, kb = _jobs_tier_view(tier, user)
     await render_view(cb, text, kb, push_history=True)
 
 
@@ -695,9 +801,10 @@ async def cb_jobs_open(cb: CallbackQuery) -> None:
     if not job:
         return
     user = await db.get_user(cb.from_user.id)
+    user = await sync_user_bars(user)
     if not user:
         return
-    text, kb = _job_detail_view(job, int(user["level"]))
+    text, kb = _job_detail_view(job, user)
     await render_view(cb, text, kb, push_history=True)
 
 
@@ -719,12 +826,46 @@ async def cb_jobs_run(cb: CallbackQuery) -> None:
             return
         if cur_user.get("active_job_id") and float(cur_user.get("active_job_ends_at") or 0.0) > time.time():
             rem = max(1, int(float(cur_user["active_job_ends_at"]) - time.time()))
-            await ack_now(cb, f"⏳ Уже идёт работа ({rem} сек.)", alert=True)
+            await render_view(
+                cb,
+                f"⏳ Смена уже идёт! Осталось <b>{rem} сек.</b>",
+                InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="nav:back")]]),
+                push_history=False,
+            )
+            return
+
+        req = int(job["req_level"])
+        is_basic = job.get("tier") == "basic"
+        res_cur = int(cur_user["energy"]) if is_basic else int(cur_user["stamina"])
+        res_need = int(job["energy"])
+        res_label = "энергии" if is_basic else "выносливости"
+
+        if int(cur_user["level"]) < req:
+            await render_view(
+                cb,
+                f"❌ Для работы <b>{job['name']}</b> нужен <b>{req}</b> уровень (у вас {cur_user['level']}).",
+                InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="nav:back")]]),
+                push_history=False,
+            )
+            return
+
+        if res_cur < res_need:
+            await render_view(
+                cb,
+                f"⚠️ <b>Не хватает {res_label}!</b> Для «{job['name']}» нужно <b>{res_need}</b>, у вас сейчас <b>{res_cur}</b>.",
+                InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="nav:back")]]),
+                push_history=False,
+            )
             return
 
         ok, info, dur, instant_text = await db.start_job_process(uid, jid)
         if not ok:
-            await ack_now(cb, info, alert=True)
+            await render_view(
+                cb,
+                f"⚠️ {info or f'Не хватает {res_label} для работы.'}",
+                InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="nav:back")]]),
+                push_history=False,
+            )
             return
 
     if instant_text is not None:
@@ -820,10 +961,18 @@ def _craft_job_view(jid: str, user: Dict[str, Any]) -> Tuple[str, InlineKeyboard
     inv = user.get("inventory") or {}
 
     req_lines = []
+    missing_lines = []
     for rid, qty in recipe.items():
         have = int(inv.get(rid, 0))
         rname = RESOURCES.get(rid, {}).get("name", rid)
-        req_lines.append(f"  • {rname}: <b>{have}/{qty}</b>")
+        mark = "✅" if have >= int(qty) else "❌"
+        req_lines.append(f"  {mark} {rname}: <b>{have}/{qty}</b>")
+        if have < int(qty):
+            missing_lines.append(f"{rname} (нужно {qty}, есть {have})")
+
+    miss_note = ""
+    if missing_lines:
+        miss_note = "\n⚠️ <b>Не хватает ресурсов:</b> " + ", ".join(missing_lines) + "."
 
     rarity_lines = []
     names_map = JOB_CRAFT_NAMES.get(jid) or {}
@@ -835,9 +984,12 @@ def _craft_job_view(jid: str, user: Dict[str, Any]) -> Tuple[str, InlineKeyboard
     text = (
         f"{em} <b>Крафт: {jname}</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"📦 <b>Требуется для крафта:</b>\n" + ("\n".join(req_lines) if req_lines else "  • Ресурсы не требуются") + "\n\n"
-        f"🛠 <b>5 редкостей и бонусы:</b>\n" + "\n".join(rarity_lines) + "\n\n"
-        f"Нажмите «🔨 Скрафтить», чтобы потратить ресурсы и испытать удачу."
+        f"📦 <b>Требуется для крафта:</b>\n"
+        + ("\n".join(req_lines) if req_lines else "  • Ресурсы не требуются")
+        + f"{miss_note}\n\n"
+        f"🛠 <b>5 редкостей и бонусы:</b>\n"
+        + "\n".join(rarity_lines)
+        + "\n\nНажмите «🔨 Скрафтить», чтобы потратить ресурсы и испытать удачу."
     )
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
@@ -892,11 +1044,22 @@ async def cb_craft_do(cb: CallbackQuery) -> None:
     inv = dict(user.get("inventory") or {})
     recipe = JOB_CRAFT_RECIPES.get(jid, {})
 
+    lacking: List[str] = []
     for rid, req_qty in recipe.items():
-        if int(inv.get(rid, 0)) < int(req_qty):
+        have_qty = int(inv.get(rid, 0))
+        if have_qty < int(req_qty):
             rname = RESOURCES.get(rid, {}).get("name", rid)
-            await ack_now(cb, f"❌ Не хватает {rname} (нужно {req_qty}).", alert=True)
-            return
+            lacking.append(f"• {rname}: есть <b>{have_qty}</b>, нужно <b>{req_qty}</b>")
+
+    if lacking:
+        kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="nav:back")]])
+        await render_view(
+            cb,
+            "❌ <b>Не хватает ресурсов для крафта!</b>\n━━━━━━━━━━━━━━━━━━━━\n" + "\n".join(lacking),
+            kb,
+            push_history=False,
+        )
+        return
 
     for rid, req_qty in recipe.items():
         inv[rid] = int(inv.get(rid, 0)) - int(req_qty)
@@ -2266,8 +2429,10 @@ async def cb_biz_lim_menu(cb: CallbackQuery) -> None:
     owned = user.get("businesses") or {}
     lines = ["💎 <b>Лимитированные бизнесы (1 шт./сервер)</b>", "━━━━━━━━━━━━━━━━━━━━\n"]
     rows: List[List[InlineKeyboardButton]] = []
-    for bid in ["biz_bank", "biz_casino", "biz_market", "biz_lim_builder", "biz_lim_mechanic", "biz_lim_trucker", "biz_lim_collector", "biz_lim_dealer", "biz_lim_hacker"]:
-        b = BUSINESSES[bid]
+    for bid in LIMITED_BIZ_IDS:
+        b = BUSINESSES.get(bid)
+        if not b:
+            continue
         tr = await db.get_biz_treasury(bid)
         lines.append(f"• {b['emoji']} <b>{b['name']}</b> — казна: <b>{tr:,.2f} ₽</b>")
         if int(owned.get(bid, 0)) > 0 and tr > 0:
@@ -2732,8 +2897,8 @@ async def msg_dice_create(message: Message, state: FSMContext) -> None:
         if ok
         else "❌ Не удалось создать комнату (проверьте баланс)."
     )
-    list_text, list_kb = await _build_dice_rooms_view(message.from_user.id)
     await message.answer(out_text, parse_mode="HTML")
+    list_text, list_kb = await _build_dice_rooms_view(message.from_user.id)
     await render_view(message, list_text, list_kb, reset_history=True)
 
 
@@ -2776,7 +2941,44 @@ async def cb_dice_start(cb: CallbackQuery) -> None:
 
 # ================= АУКЦИОН =================
 
+async def _ensure_unowned_limited_biz_on_auction() -> None:
+    try:
+        users = await db.get_all_users()
+        owned_ids = {
+            bid
+            for u in users
+            for bid, cnt in (u.get("businesses") or {}).items()
+            if int(cnt) > 0 and BUSINESSES.get(bid, {}).get("limited")
+        }
+        pool = await db.get_pool()
+        async with pool.acquire() as conn:
+            existing = await conn.fetch("SELECT item_id FROM auctions WHERE status = 'active' AND category = 'biz'")
+            active_biz_ids = {str(r["item_id"]) for r in existing}
+            now = time.time()
+            ends_at = now + 48 * 3600
+            for bid in LIMITED_BIZ_IDS:
+                b = BUSINESSES.get(bid)
+                if not b or bid in owned_ids or bid in active_biz_ids:
+                    continue
+                min_p = float(b.get("price_rub") or 500_000.0)
+                await conn.execute(
+                    """
+                    INSERT INTO auctions (seller_id, category, item_id, item_name, currency, min_price, current_bid, highest_bidder_id, created_at, ends_at, status)
+                    VALUES ($1, 'biz', $2, $3, 'RUB', $4, 0, NULL, $5, $6, 'active')
+                    """,
+                    0,
+                    bid,
+                    f"{b['emoji']} {b['name']}",
+                    min_p,
+                    now,
+                    ends_at,
+                )
+    except Exception:
+        pass
+
+
 async def _auction_root_view() -> Tuple[str, InlineKeyboardMarkup]:
+    await _ensure_unowned_limited_biz_on_auction()
     now = time.time()
     pool = await db.get_pool()
     async with pool.acquire() as conn:
@@ -2785,7 +2987,7 @@ async def _auction_root_view() -> Tuple[str, InlineKeyboardMarkup]:
     lines = [
         "🏛 <b>Аукцион (2 дня · мин. перебив +10%)</b>",
         "━━━━━━━━━━━━━━━━━━━━",
-        "• Доступны крафт-предметы и лимитированные бизнесы.\n",
+        "• Доступны крафт-предметы и лимитированные бизнесы (висят в аукционе, пока их не купят).\n",
     ]
     if not lots:
         lines.append("Активных лотов пока нет.")
@@ -3029,10 +3231,10 @@ async def _build_ratings_view(user_id: int, mode: str = "money", is_root: bool =
     if mode == "cups":
         scored = []
         for u in users:
-            c_val = await db.calculate_cups(u)
+            c_val = int(u.get("cups") or 0)
             scored.append((u, c_val))
         scored.sort(key=lambda pair: pair[1], reverse=True)
-        lines = ["🏆 <b>Рейтинг по кубкам</b>", "━━━━━━━━━━━━━━━━━━━━\n"]
+        lines = ["🏆 <b>Рейтинг по кубкам (в настоящий момент)</b>", "━━━━━━━━━━━━━━━━━━━━\n"]
         my_pos = 0
         my_val = 0
         for idx, (u, val) in enumerate(scored, start=1):
@@ -3049,12 +3251,12 @@ async def _build_ratings_view(user_id: int, mode: str = "money", is_root: bool =
             rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="nav:back")])
         return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
-    scored_m = sorted(users, key=lambda u: float(u.get("earned_rub") or 0.0), reverse=True)
-    lines = ["💵 <b>Рейтинг по заработанным деньгам</b>", "━━━━━━━━━━━━━━━━━━━━\n"]
+    scored_m = sorted(users, key=_current_capital_rub, reverse=True)
+    lines = ["💵 <b>Рейтинг по деньгам (баланс + банк)</b>", "━━━━━━━━━━━━━━━━━━━━\n"]
     my_pos = 0
     my_val = 0.0
     for idx, u in enumerate(scored_m, start=1):
-        val = float(u.get("earned_rub") or 0.0)
+        val = _current_capital_rub(u)
         if int(u["user_id"]) == user_id:
             my_pos, my_val = idx, val
         if idx <= 10:
@@ -3110,7 +3312,7 @@ def _build_guides_root_text() -> str:
         "📖 <b>Гайды по игре</b>\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
         "• Стартовый баланс: <b>15,000 ₽</b> и <b>50 $</b>, здоровье (HP): <b>100</b>, курс: <b>1 $ = 100 ₽</b>.\n"
-        "• В профиле отображаются уровень, опыт, HP, энергия (для основных работ), выносливость (для продвинутых работ), наличные рубли, доллары, вклад в банке, инвентарь, рейтинг по деньгам и статус игрока.\n"
+        "• В профиле отображаются уровень, опыт, HP, энергия (для основных работ, с таймером до фулл), выносливость (для продвинутых работ, с таймером до фулл), наличные рубли, доллары, вклад в банке, инвентарь, рейтинг по деньгам (баланс + банк) и статус игрока.\n"
         "• При полной раскачке (мифический предмет без КД и x2 ЗП, прокачка и имущество) на работе <b>Хакер</b> за ~6 смен выходит около <b>1 000 000 ₽</b>.\n\n"
         "Выберите нужный раздел гайда на кнопках ниже:"
     )
@@ -3121,7 +3323,7 @@ def _build_guide_section_text(sec: str) -> str:
         lines = [
             "💼 <b>Подробный гайд по работам</b>",
             "━━━━━━━━━━━━━━━━━━━━",
-            "Основные работы тратят <b>Энергию</b> (восстанавливается по +1 каждые 2 мин.), продвинутые — <b>Выносливость</b> (восстанавливается по +1 каждые 3 мин.). При завершении смены приходит новое сообщение с итогом.\n",
+            "Основные работы тратят <b>Энергию</b> (восстанавливается по +1 каждые 2 мин.), продвинутые — <b>Выносливость</b> (восстанавливается по +1 каждые 3 мин.). При завершении смены удаляется прошлое сообщение и приходит новое сообщение с итогом.\n",
         ]
         for j in JOBS.values():
             tier_lbl = "Основная (Энергия)" if j["tier"] == "basic" else "Продвинутая (Выносливость)"
@@ -3169,7 +3371,7 @@ def _build_guide_section_text(sec: str) -> str:
             daily = _calc_biz_daily_income(bid, 1, 1)
             lines.append(f"• {b['emoji']} <b>{b['name']}</b> — цена {int(b['price_rub']):,} ₽, доход <b>{daily:,.0f} ₽/день</b>.")
         lines.append(
-            "\n<b>Лимитированные бизнесы (1 шт. на сервер):</b> Банк, Казино, Маркет и 6 бизнесов продвинутых работ; получают отчисления в казну и могут выставляться на аукцион."
+            "\n<b>Лимитированные бизнесы (1 шт. на сервер):</b> Банк, Казино, Маркет и 6 бизнесов продвинутых работ; изначально находятся в аукционе, пока кто-то их не купит."
         )
         return "\n".join(lines)
 
@@ -3241,6 +3443,7 @@ async def main() -> None:
     if not BOT_TOKEN:
         raise RuntimeError("Не задан BOT_TOKEN!")
     await db.init()
+    await _ensure_unowned_limited_biz_on_auction()
     bot = Bot(token=BOT_TOKEN)
     runner = await _start_web_server()
     bg_task = asyncio.create_task(background_worker(bot))
