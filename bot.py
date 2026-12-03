@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime, timezone
 import html
+import json
 import logging
 import os
 import time
@@ -45,13 +46,14 @@ from database import (
     JOB_CRAFT_RECIPES,
     JOB_CRAFT_SELL_RUB,
     JOB_EMOJI,
+    LEVEL_XP_THRESHOLDS,
     LIMITED_BIZ_IDS,
     MAIN_MENU_LAYOUT,
     MARKET_FEE_RATE,
     MARKET_MAX_LOTS,
     MAX_ASSET_UPGRADE_LEVEL,
     MAX_BIZ_UPGRADE_LEVEL,
-    MAX_LIMITED_BIZ_SERVERWIDE,
+    MAX_LEVEL,
     MAX_REGULAR_BIZ_PER_USER,
     MONTH_PASS_PRICE_USD,
     MYTHIC_DROP_CHANCE_PCT,
@@ -66,8 +68,8 @@ from database import (
     SHOP_CRAFT_ITEMS,
     SHOP_ITEMS,
     STOREFRONT_BIZ_IDS,
-    compute_level_from_xp,
     get_all_items_catalog,
+    make_job_craft_id,
     roll_craft_rarity,
 )
 
@@ -92,6 +94,7 @@ CASE_SHARD_COSTS: Dict[str, int] = {
 }
 
 db = Database()
+dp = Dispatcher()
 
 
 class UserFlows(StatesGroup):
@@ -101,7 +104,6 @@ class UserFlows(StatesGroup):
     bank_withdraw = State()
     bank_ex_rub_to_usd = State()
     bank_ex_usd_to_rub = State()
-    sell_item_qty = State()
     rent_create_params = State()
     market_list_params = State()
     auction_create_params = State()
@@ -116,8 +118,6 @@ def main_reply_keyboard() -> ReplyKeyboardMarkup:
 
 
 def _xp_bar(user: Dict[str, Any], width: int = 10) -> str:
-    from database import LEVEL_XP_THRESHOLDS, MAX_LEVEL
-
     lvl = int(user.get("level") or 1)
     xp = int(user.get("xp") or 0)
     if lvl >= MAX_LEVEL:
@@ -779,7 +779,7 @@ async def cb_profile_inv(call: CallbackQuery) -> None:
 # ==================== 4. МАГАЗИН (КЕЙСЫ, БУСТЕРЫ, КРАФТ-ПАКИ, ПРОПУСК/МИФИКИ, STARS) ====================
 
 
-def _shop_tabs_kb(active_tab: str) -> InlineKeyboardMarkup:
+def _shop_tabs_kb() -> InlineKeyboardMarkup:
     tabs = [
         ("📦 Кейсы", "shop:tab:case"),
         ("🩹 Бустеры и HP", "shop:tab:vit"),
@@ -854,7 +854,7 @@ async def render_shop_tab(user: Dict[str, Any], tab: str) -> tuple[str, InlineKe
         for pid, p_cfg in STARS_PACKS.items():
             rows.append([InlineKeyboardButton(text=f"⭐️ {p_cfg['label']}", callback_data=f"shop:stars:{pid}")])
 
-    nav_rows = _shop_tabs_kb(tab).inline_keyboard
+    nav_rows = _shop_tabs_kb().inline_keyboard
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows + nav_rows)
 
 
@@ -1278,8 +1278,6 @@ async def cb_craft_do(call: CallbackQuery) -> None:
     if rarity is None:
         res_msg = f"💨 <b>Неудачный крафт ({CRAFTABLE_JOBS[job_id]})</b> — ресурсы сгорели, предмет не получен."
     else:
-        from database import make_job_craft_id
-
         item_id = make_job_craft_id(job_id, rarity)
         item_title = JOB_CRAFT_NAMES[job_id][rarity]
         await db.give_item(call.from_user.id, item_id, 1)
@@ -1306,7 +1304,7 @@ async def cb_craft_sell_menu(call: CallbackQuery) -> None:
         return
 
     rows: List[List[InlineKeyboardButton]] = []
-    for it in items[:12]:
+    for it in items:
         rows.append(
             [
                 InlineKeyboardButton(
@@ -1351,7 +1349,7 @@ async def cb_craft_rent_menu(call: CallbackQuery, state: FSMContext) -> None:
         return
 
     rows: List[List[InlineKeyboardButton]] = []
-    for iid, q in crafts[:10]:
+    for iid, q in crafts:
         rows.append([InlineKeyboardButton(text=f"🔑 Сдать {cat[iid]['name']} (x{q})", callback_data=f"craft:rent_pick:{iid}")])
     rows.append([InlineKeyboardButton(text="⬅️ Назад в крафт", callback_data="craft:open")])
     await call.message.edit_text("🔑 <b>Сдача крафт-предмета в аренду</b>\nВыберите предмет:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
@@ -1526,7 +1524,7 @@ async def cb_mkt_list_menu(call: CallbackQuery) -> None:
     user = await db.ensure_user(call.from_user.id, call.from_user.username or "", call.from_user.full_name or "Игрок")
     rows: List[List[InlineKeyboardButton]] = []
 
-    for it in db.get_inventory_summary(user)[:8]:
+    for it in db.get_inventory_summary(user):
         rows.append([InlineKeyboardButton(text=f"📦 {it['name']} (x{it['qty']})", callback_data=f"mkt:pick:inv:{it['id']}")])
 
     seen_cars: List[str] = []
@@ -2186,9 +2184,7 @@ async def cb_dice_list(call: CallbackQuery) -> None:
     lines = ["🎲 <b>Открытые комнаты костей:</b>"]
     rows: List[List[InlineKeyboardButton]] = []
     for r in rooms:
-        import json as _json
-
-        pls = _json.loads(r["players_json"] or "[]")
+        pls = json.loads(r["players_json"] or "[]")
         lines.append(f"• <b>#{r['room_id']}</b> — ставка <b>{float(r['bet_rub']):,.0f} ₽</b> ({len(pls)}/{r['max_seats']} игроков)")
         rows.append(
             [
@@ -2313,19 +2309,14 @@ async def flow_bank_dep(message: Message, state: FSMContext) -> None:
         await message.answer("❌ Сумма должна быть больше 0.", reply_markup=main_reply_keyboard())
         return
 
-    user = await db.get_user(message.from_user.id)
-    if not user or float(user["rub"]) < amt:
-        await message.answer("❌ Недостаточно наличных рублей.", reply_markup=main_reply_keyboard())
-        return
-
-    fee = round(amt * BANK_DEPOSIT_FEE, 2)
-    net = round(amt - fee, 2)
     await db.accrue_bank_interest(message.from_user.id)
     fresh = await db.get_user(message.from_user.id)
     if not fresh or float(fresh["rub"]) < amt:
         await message.answer("❌ Недостаточно наличных рублей.", reply_markup=main_reply_keyboard())
         return
 
+    fee = round(amt * BANK_DEPOSIT_FEE, 2)
+    net = round(amt - fee, 2)
     await db.save_user_fields(
         message.from_user.id,
         {
@@ -2596,9 +2587,26 @@ async def cmd_guides(message: Message, state: FSMContext) -> None:
 # ==================== ФОНОВЫЕ ЦИКЛЫ ====================
 
 
+async def _settle_stuck_jobs(bot: Bot) -> None:
+    now = time.time()
+    users = await db.get_all_users()
+    for u in users:
+        jid = str(u.get("active_job_id") or "")
+        ends_at = float(u.get("active_job_ends_at") or 0.0)
+        if jid and ends_at > 0 and now >= ends_at and jid in JOBS:
+            uid = int(u["user_id"])
+            _, res_text = await db.complete_job_process(uid, jid)
+            await db.record_quest_progress(uid, "work_shifts", amount=1)
+            try:
+                await bot.send_message(chat_id=uid, text=res_text)
+            except Exception:
+                pass
+
+
 async def background_ticker(bot: Bot) -> None:
     while True:
         try:
+            await _settle_stuck_jobs(bot)
             await db.process_expired_rentals()
             await db.process_daily_bank_treasury()
             notes = await db.settle_expired_auctions()
@@ -2615,8 +2623,6 @@ async def background_ticker(bot: Bot) -> None:
 async def main() -> None:
     await db.init()
     bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
-    dp = Dispatcher()
-    dp.include_router(dp)  # единый диспетчер уже содержит все хэндлеры
 
     ticker_task = asyncio.create_task(background_ticker(bot))
     try:
