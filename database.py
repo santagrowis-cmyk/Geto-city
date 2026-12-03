@@ -801,6 +801,38 @@ class Database:
             self.pool = await asyncpg.create_pool(dsn=self.dsn, min_size=1, max_size=10)
         return self.pool
 
+    async def _migrate_users_table(self, conn: asyncpg.Connection) -> None:
+        migrations = [
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT NOT NULL DEFAULT '';",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS full_name TEXT NOT NULL DEFAULT 'Игрок';",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS level INT NOT NULL DEFAULT 1;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS xp INT NOT NULL DEFAULT 0;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS hp INT NOT NULL DEFAULT 100;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS max_hp INT NOT NULL DEFAULT 100;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS rub DOUBLE PRECISION NOT NULL DEFAULT 15000.0;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS usd DOUBLE PRECISION NOT NULL DEFAULT 50.0;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS bank_rub DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS earned_rub DOUBLE PRECISION NOT NULL DEFAULT 15000.0;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS cups INT NOT NULL DEFAULT 0;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS energy INT NOT NULL DEFAULT 100;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS max_energy INT NOT NULL DEFAULT 100;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS energy_ts DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS stamina INT NOT NULL DEFAULT 100;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS max_stamina INT NOT NULL DEFAULT 100;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS stamina_ts DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS pass_until DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS last_bank_ts DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS active_job_id TEXT NOT NULL DEFAULT '';",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS active_job_ends_at DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS inventory_json TEXT NOT NULL DEFAULT '{}';",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS cars_json TEXT NOT NULL DEFAULT '[]';",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS houses_json TEXT NOT NULL DEFAULT '{}';",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS businesses_json TEXT NOT NULL DEFAULT '{}';",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS biz_levels_json TEXT NOT NULL DEFAULT '{}';",
+        ]
+        for stmt in migrations:
+            await conn.execute(stmt)
+
     async def init(self) -> None:
         pool = await self.get_pool()
         async with pool.acquire() as conn:
@@ -900,6 +932,8 @@ class Database:
                 );
                 """
             )
+            await self._migrate_users_table(conn)
+
             now = time.time()
             for bid in LIMITED_BIZ_IDS:
                 await conn.execute(
@@ -917,17 +951,17 @@ class Database:
         d = dict(row)
         d["level"] = int(d.get("level") or 1)
         d["xp"] = int(d.get("xp") or 0)
-        d["hp"] = int(d.get("hp") or START_HP)
-        d["max_hp"] = int(d.get("max_hp") or MAX_HP)
+        d["hp"] = int(d.get("hp") if d.get("hp") is not None else START_HP)
+        d["max_hp"] = int(d.get("max_hp") if d.get("max_hp") is not None else MAX_HP)
         d["rub"] = round(float(d.get("rub") or 0.0), 2)
         d["usd"] = round(float(d.get("usd") or 0.0), 2)
         d["bank_rub"] = round(float(d.get("bank_rub") or 0.0), 2)
         d["earned_rub"] = round(float(d.get("earned_rub") or d["rub"]), 2)
         d["cups"] = int(d.get("cups") or 0)
-        d["energy"] = int(d.get("energy") or 0)
+        d["energy"] = int(d.get("energy") if d.get("energy") is not None else START_ENERGY)
         d["max_energy"] = int(d.get("max_energy") or START_ENERGY)
         d["energy_ts"] = float(d.get("energy_ts") or now)
-        d["stamina"] = int(d.get("stamina") or 0)
+        d["stamina"] = int(d.get("stamina") if d.get("stamina") is not None else START_STAMINA)
         d["max_stamina"] = int(d.get("max_stamina") or START_STAMINA)
         d["stamina_ts"] = float(d.get("stamina_ts") or now)
         d["pass_until"] = float(d.get("pass_until") or 0.0)
