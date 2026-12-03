@@ -5,8 +5,9 @@ import json
 import logging
 import os
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
+from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
@@ -39,12 +40,10 @@ from database import (
     CRAFT_SALVAGE_SHARDS,
     CRAFTABLE_JOBS,
     Database,
-    ELITE_CASE_PRICE_USD,
     HOUSES,
     JOBS,
     JOB_CRAFT_NAMES,
     JOB_CRAFT_RECIPES,
-    JOB_CRAFT_SELL_RUB,
     JOB_EMOJI,
     LEVEL_XP_THRESHOLDS,
     LIMITED_BIZ_IDS,
@@ -776,7 +775,7 @@ async def cb_profile_inv(call: CallbackQuery) -> None:
     await call.answer()
 
 
-# ==================== 4. МАГАЗИН (КЕЙСЫ, БУСТЕРЫ, КРАФТ-ПАКИ, ПРОПУСК/МИФИКИ, STARS) ====================
+# ==================== 4. МАГАЗИН ====================
 
 
 def _shop_tabs_kb() -> InlineKeyboardMarkup:
@@ -982,7 +981,7 @@ async def on_successful_payment(message: Message) -> None:
     await message.answer(f"⭐️ Оплата прошла! На ваш баланс зачислено <b>+{usd_amt:,.2f} $</b>.")
 
 
-# ==================== 5. РАБОТЫ (БАЗОВЫЕ И ПРОДВИНУТЫЕ) + ЖИВОЙ ПРОГРЕСС СМЕНЫ ====================
+# ==================== 5. РАБОТЫ ====================
 
 
 def _jobs_list_kb(user: Dict[str, Any]) -> InlineKeyboardMarkup:
@@ -1144,7 +1143,7 @@ async def cb_job_start(call: CallbackQuery, bot: Bot) -> None:
     asyncio.create_task(_run_live_shift(bot, call.message.chat.id, call.from_user.id, job_id, duration))
 
 
-# ==================== 6. КРАФТ (CRAFT_GRID_PATTERN + СКУПКА / АРЕНДА) ====================
+# ==================== 6. КРАФТ ====================
 
 
 def _craft_grid_kb() -> InlineKeyboardMarkup:
@@ -1338,7 +1337,7 @@ async def cb_craft_sell_one(call: CallbackQuery) -> None:
 
 
 @dp.callback_query(F.data == "craft:rent_menu")
-async def cb_craft_rent_menu(call: CallbackQuery, state: FSMContext) -> None:
+async def cb_craft_rent_menu(call: CallbackQuery) -> None:
     if not call.from_user or not call.message:
         return
     user = await db.ensure_user(call.from_user.id, call.from_user.username or "", call.from_user.full_name or "Игрок")
@@ -1397,7 +1396,7 @@ async def flow_rent_create(message: Message, state: FSMContext) -> None:
     await message.answer(msg, reply_markup=main_reply_keyboard())
 
 
-# ==================== 7. МАРКЕТ И АРЕНДА КРАФТ-ПРЕДМЕТОВ ====================
+# ==================== 7. МАРКЕТ И АРЕНДА ====================
 
 
 def _market_kb() -> InlineKeyboardMarkup:
@@ -1648,7 +1647,7 @@ async def cb_mkt_rent_take(call: CallbackQuery) -> None:
     await cb_mkt_rentals(call)
 
 
-# ==================== 8. АУКЦИОН (48 ЧАСОВ, ПЕРЕБИВ +10%) ====================
+# ==================== 8. АУКЦИОН ====================
 
 
 def _auction_kb() -> InlineKeyboardMarkup:
@@ -1838,7 +1837,7 @@ async def flow_auc_create(message: Message, state: FSMContext) -> None:
     await message.answer(msg, reply_markup=main_reply_keyboard())
 
 
-# ==================== 9. БИЗНЕСЫ (3 ОБЫЧНЫХ / 9 ЛИМИТИРОВАННЫХ, УРОВНИ 1-5, КАЗНА) ====================
+# ==================== 9. БИЗНЕСЫ ====================
 
 
 def _biz_kb() -> InlineKeyboardMarkup:
@@ -2019,7 +2018,7 @@ async def cb_biz_claim_do(call: CallbackQuery) -> None:
     await call.answer("Собрано!" if ok else "Ошибка", show_alert=not ok)
 
 
-# ==================== 10. КАЗИНО (БЛЭКДЖЕК + КОСТИ 2-5 ИГРОКОВ) И БАНК ====================
+# ==================== 10. КАЗИНО И БАНК ====================
 
 
 def _casino_kb() -> InlineKeyboardMarkup:
@@ -2231,9 +2230,6 @@ async def cb_dice_finish(call: CallbackQuery, bot: Bot) -> None:
             except Exception:
                 pass
     await call.answer("Раунд завершён!")
-
-
-# ==================== БАНК (ВКЛАД +10% / 12Ч + ОБМЕННИК ₽/$) ====================
 
 
 def _bank_kb() -> InlineKeyboardMarkup:
@@ -2584,7 +2580,7 @@ async def cmd_guides(message: Message, state: FSMContext) -> None:
     )
 
 
-# ==================== ФОНОВЫЕ ЦИКЛЫ ====================
+# ==================== ФОНОВЫЕ ЦИКЛЫ И HTTP-ПОРТ ДЛЯ RENDER FREE ====================
 
 
 async def _settle_stuck_jobs(bot: Bot) -> None:
@@ -2620,8 +2616,26 @@ async def background_ticker(bot: Bot) -> None:
         await asyncio.sleep(15)
 
 
+async def _health_handler(_request: web.Request) -> web.Response:
+    return web.Response(text="OK")
+
+
+async def _start_web_server() -> web.AppRunner:
+    port = int(os.getenv("PORT") or "10000")
+    app = web.Application()
+    app.router.add_get("/", _health_handler)
+    app.router.add_get("/health", _health_handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, host="0.0.0.0", port=port)
+    await site.start()
+    logger.info("HTTP server listening on 0.0.0.0:%s", port)
+    return runner
+
+
 async def main() -> None:
     await db.init()
+    web_runner = await _start_web_server()
     bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 
     ticker_task = asyncio.create_task(background_ticker(bot))
@@ -2629,6 +2643,7 @@ async def main() -> None:
         await dp.start_polling(bot)
     finally:
         ticker_task.cancel()
+        await web_runner.cleanup()
         await db.close()
         await bot.session.close()
 
