@@ -3,7 +3,7 @@ import json
 import os
 import random
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import asyncpg
 
@@ -825,6 +825,11 @@ class Database:
             self.pool = await asyncpg.create_pool(dsn=self.dsn, min_size=1, max_size=10)
         return self.pool
 
+    async def close(self) -> None:
+        if self.pool is not None:
+            await self.pool.close()
+            self.pool = None
+
     async def _migrate_users_table(self, conn: asyncpg.Connection) -> None:
         migrations = [
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT NOT NULL DEFAULT '';",
@@ -853,6 +858,9 @@ class Database:
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS houses_json TEXT NOT NULL DEFAULT '{}';",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS businesses_json TEXT NOT NULL DEFAULT '{}';",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS biz_levels_json TEXT NOT NULL DEFAULT '{}';",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS last_bonus_ts DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS bonus_streak INT NOT NULL DEFAULT 0;",
+            "CREATE INDEX IF NOT EXISTS idx_users_username_lower ON users (LOWER(username));",
         ]
         for stmt in migrations:
             await conn.execute(stmt)
@@ -889,7 +897,9 @@ class Database:
                     cars_json TEXT NOT NULL DEFAULT '[]',
                     houses_json TEXT NOT NULL DEFAULT '{}',
                     businesses_json TEXT NOT NULL DEFAULT '{}',
-                    biz_levels_json TEXT NOT NULL DEFAULT '{}'
+                    biz_levels_json TEXT NOT NULL DEFAULT '{}',
+                    last_bonus_ts DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+                    bonus_streak INT NOT NULL DEFAULT 0
                 );
 
                 CREATE TABLE IF NOT EXISTS biz_treasury (
@@ -1010,6 +1020,8 @@ class Database:
     def _row_to_user(self, row: asyncpg.Record) -> Dict[str, Any]:
         now = time.time()
         d = dict(row)
+        d["username"] = str(d.get("username") or "").lstrip("@")
+        d["full_name"] = str(d.get("full_name") or "Игрок")
         d["level"] = int(d.get("level") if d.get("level") is not None else 1)
         d["xp"] = int(d.get("xp") if d.get("xp") is not None else 0)
         d["hp"] = int(d.get("hp") if d.get("hp") is not None else START_HP)
@@ -1030,6 +1042,8 @@ class Database:
         d["last_bank_ts"] = float(d.get("last_bank_ts") if d.get("last_bank_ts") is not None else now)
         d["active_job_id"] = str(d.get("active_job_id") or "")
         d["active_job_ends_at"] = float(d.get("active_job_ends_at") if d.get("active_job_ends_at") is not None else 0.0)
+        d["last_bonus_ts"] = float(d.get("last_bonus_ts") if d.get("last_bonus_ts") is not None else 0.0)
+        d["bonus_streak"] = int(d.get("bonus_streak") if d.get("bonus_streak") is not None else 0)
         d["inventory"] = {
             str(k): int(v)
             for k, v in _decode_json_dict(d.get("inventory_json")).items()
@@ -1056,12 +1070,18 @@ class Database:
     async def ensure_user(self, user_id: int, username: str = "", full_name: str = "Игрок") -> Dict[str, Any]:
         pool = await self.get_pool()
         now = time.time()
+        clean_username = (username or "").strip().lstrip("@")
         clean_name = (full_name or "Игрок").strip()[:40] or "Игрок"
         async with pool.acquire() as conn:
             existing = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1", user_id)
             if existing:
-                if username and existing["username"] != username:
-                    await conn.execute("UPDATE users SET username = $1 WHERE user_id = $2", username, user_id)
+                patch: Dict[str, Any] = {}
+                if clean_username and existing["username"] != clean_username:
+                    patch["username"] = clean_username
+                if clean_name and clean_name != "Игрок" and existing["full_name"] != clean_name:
+                    patch["full_name"] = clean_name
+                if patch:
+                    await self.save_user_fields(user_id, patch)
                     existing = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1", user_id)
                 user = self._row_to_user(existing)
                 regen_user, updates = self._apply_regen(user, now)
@@ -1081,7 +1101,7 @@ class Database:
                 VALUES ($1, $2, $3, 1, 0, $4, $5, $6, $7, 0.0, $6, 0, $8, $8, $9, $10, $10, $9, 0.0, $9)
                 """,
                 user_id,
-                username or "",
+                clean_username,
                 clean_name,
                 START_HP,
                 MAX_HP,
@@ -1094,6 +1114,9 @@ class Database:
             row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1", user_id)
             return self._row_to_user(row)
 
+    async def touch_user_profile(self, user_id: int, username: str = "", full_name: str = "Игрок") -> Dict[str, Any]:
+        return await self.ensure_user(user_id=user_id, username=username, full_name=full_name)
+
     async def get_user(self, user_id: int) -> Optional[Dict[str, Any]]:
         pool = await self.get_pool()
         async with pool.acquire() as conn:
@@ -1105,6 +1128,31 @@ class Database:
             if updates:
                 await self.save_user_fields(user_id, updates)
             return regen_user
+
+    async def find_user_by_username(self, username: str) -> Optional[Dict[str, Any]]:
+        clean = (username or "").strip().lstrip("@").lower()
+        if not clean:
+            return None
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow("SELECT * FROM users WHERE LOWER(username) = $1 LIMIT 1", clean)
+            if not row:
+                return None
+            user = self._row_to_user(row)
+            regen_user, updates = self._apply_regen(user)
+            if updates:
+                await self.save_user_fields(int(user["user_id"]), updates)
+            return regen_user
+
+    async def resolve_user(self, target: Union[int, str]) -> Optional[Dict[str, Any]]:
+        if isinstance(target, int):
+            return await self.get_user(target)
+        raw = str(target or "").strip()
+        if not raw:
+            return None
+        if raw.isdigit():
+            return await self.get_user(int(raw))
+        return await self.find_user_by_username(raw)
 
     async def get_all_users(self) -> List[Dict[str, Any]]:
         pool = await self.get_pool()
@@ -1156,6 +1204,282 @@ class Database:
                 round(float(delta_rub), 2),
                 user_id,
             )
+
+    async def adjust_balance(
+        self,
+        user_id: int,
+        rub_delta: float = 0.0,
+        usd_delta: float = 0.0,
+        track_earned_rub: bool = False,
+    ) -> Tuple[bool, str]:
+        rub_d = round(float(rub_delta), 2)
+        usd_d = round(float(usd_delta), 2)
+        if rub_d == 0.0 and usd_d == 0.0:
+            return True, "OK"
+
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", user_id)
+                if not row:
+                    return False, "❌ Профиль не найден."
+                user = self._row_to_user(row)
+                new_rub = round(float(user["rub"]) + rub_d, 2)
+                new_usd = round(float(user["usd"]) + usd_d, 2)
+                if new_rub < 0:
+                    return False, "❌ Недостаточно рублей на балансе."
+                if new_usd < 0:
+                    return False, "❌ Недостаточно долларов ($) на балансе."
+
+                earned_add = rub_d if (track_earned_rub and rub_d > 0) else 0.0
+                await conn.execute(
+                    """
+                    UPDATE users
+                    SET rub = $1,
+                        usd = $2,
+                        earned_rub = ROUND((earned_rub + $3)::numeric, 2)
+                    WHERE user_id = $4
+                    """,
+                    new_rub,
+                    new_usd,
+                    earned_add,
+                    user_id,
+                )
+        return True, "OK"
+
+    async def transfer_funds(
+        self,
+        sender_id: int,
+        recipient_target: Union[int, str],
+        amount: float,
+        currency: str = "RUB",
+        fee_rate: float = 0.0,
+        treasury_biz_id: Optional[str] = None,
+    ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+        curr = (currency or "RUB").upper().strip()
+        if curr not in ("RUB", "USD"):
+            return False, "❌ Валюта перевода должна быть RUB или USD.", None
+        amt = round(float(amount), 2)
+        if amt <= 0:
+            return False, "❌ Сумма перевода должна быть больше 0.", None
+
+        recipient = await self.resolve_user(recipient_target)
+        if not recipient:
+            return False, "❌ Получатель не найден в базе.", None
+        recipient_id = int(recipient["user_id"])
+        if recipient_id == int(sender_id):
+            return False, "❌ Нельзя перевести средства самому себе.", None
+
+        safe_fee_rate = max(0.0, min(0.5, float(fee_rate)))
+        fee = round(amt * safe_fee_rate, 2) if curr == "RUB" else 0.0
+        payout = round(amt - fee, 2)
+        if payout <= 0:
+            return False, "❌ Сумма перевода слишком мала после удержания комиссии.", None
+
+        bal_col = "rub" if curr == "RUB" else "usd"
+        sym = "₽" if curr == "RUB" else "$"
+
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                s_row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", sender_id)
+                r_row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", recipient_id)
+                if not s_row or not r_row:
+                    return False, "❌ Один из профилей не найден.", None
+
+                sender = self._row_to_user(s_row)
+                if float(sender[bal_col]) < amt:
+                    return False, f"❌ Недостаточно средств (нужно <b>{amt:,.2f} {sym}</b>).", None
+
+                earned_add = payout if curr == "RUB" else round(payout * RUB_PER_USD, 2)
+                await conn.execute(
+                    f"UPDATE users SET {bal_col} = ROUND(({bal_col} - $1)::numeric, 2) WHERE user_id = $2",
+                    amt,
+                    sender_id,
+                )
+                await conn.execute(
+                    f"""
+                    UPDATE users
+                    SET {bal_col} = ROUND(({bal_col} + $1)::numeric, 2),
+                        earned_rub = ROUND((earned_rub + $2)::numeric, 2)
+                    WHERE user_id = $3
+                    """,
+                    payout,
+                    earned_add,
+                    recipient_id,
+                )
+
+                if fee > 0 and treasury_biz_id and treasury_biz_id in BUSINESSES:
+                    await conn.execute(
+                        """
+                        INSERT INTO biz_treasury (biz_id, balance_rub, last_daily_ts)
+                        VALUES ($1, $2, $3)
+                        ON CONFLICT (biz_id) DO UPDATE
+                        SET balance_rub = ROUND((biz_treasury.balance_rub + $2)::numeric, 2)
+                        """,
+                        treasury_biz_id,
+                        fee,
+                        time.time(),
+                    )
+
+        info = {
+            "sender_id": sender_id,
+            "recipient_id": recipient_id,
+            "recipient_name": recipient["full_name"],
+            "amount": amt,
+            "fee": fee,
+            "payout": payout,
+            "currency": curr,
+            "symbol": sym,
+        }
+        fee_line = f"\n🏛 Комиссия: <b>{fee:,.2f} {sym}</b> · Зачислено: <b>{payout:,.2f} {sym}</b>" if fee > 0 else ""
+        msg = (
+            f"✅ Перевод выполнен!\n"
+            f"👤 Получатель: <b>{recipient['full_name']}</b> (<code>{recipient_id}</code>)\n"
+            f"💸 Сумма: <b>{amt:,.2f} {sym}</b>{fee_line}"
+        )
+        return True, msg, info
+
+    async def give_item(self, user_id: int, item_id: str, qty: int = 1) -> Tuple[bool, str]:
+        if qty <= 0:
+            return False, "❌ Количество должно быть больше 0."
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", user_id)
+                if not row:
+                    return False, "❌ Профиль не найден."
+                user = self._row_to_user(row)
+                inv = _adjust_count_map(user.get("inventory") or {}, item_id, int(qty))
+                await conn.execute(
+                    "UPDATE users SET inventory_json = $1 WHERE user_id = $2",
+                    json.dumps(inv, ensure_ascii=False),
+                    user_id,
+                )
+        return True, "OK"
+
+    async def take_item(self, user_id: int, item_id: str, qty: int = 1) -> Tuple[bool, str]:
+        if qty <= 0:
+            return False, "❌ Количество должно быть больше 0."
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", user_id)
+                if not row:
+                    return False, "❌ Профиль не найден."
+                user = self._row_to_user(row)
+                cur_inv = dict(user.get("inventory") or {})
+                if int(cur_inv.get(item_id, 0)) < int(qty):
+                    return False, "❌ Недостаточно предметов в инвентаре."
+                inv = _adjust_count_map(cur_inv, item_id, -int(qty))
+                await conn.execute(
+                    "UPDATE users SET inventory_json = $1 WHERE user_id = $2",
+                    json.dumps(inv, ensure_ascii=False),
+                    user_id,
+                )
+        return True, "OK"
+
+    def get_inventory_summary(self, user: Dict[str, Any]) -> List[Dict[str, Any]]:
+        cat = get_all_items_catalog()
+        result: List[Dict[str, Any]] = []
+        for item_id, qty in (user.get("inventory") or {}).items():
+            if int(qty) <= 0:
+                continue
+            meta = cat.get(item_id) or {"id": item_id, "name": item_id, "kind": "unknown", "sell_rub": 0.0}
+            result.append(
+                {
+                    "id": item_id,
+                    "name": meta.get("name", item_id),
+                    "kind": meta.get("kind", "unknown"),
+                    "rarity": meta.get("rarity"),
+                    "qty": int(qty),
+                    "sell_rub": float(meta.get("sell_rub") or 0.0),
+                }
+            )
+        return result
+
+    async def get_bonus_state(self, user_id: int, cooldown_sec: float = 86400.0, streak_reset_sec: float = 172800.0) -> Dict[str, Any]:
+        user = await self.get_user(user_id)
+        if not user:
+            return {"ready": False, "remaining_sec": cooldown_sec, "streak": 0}
+        now = time.time()
+        last_ts = float(user.get("last_bonus_ts") or 0.0)
+        streak = int(user.get("bonus_streak") or 0)
+        elapsed = max(0.0, now - last_ts)
+        if last_ts > 0 and elapsed < cooldown_sec:
+            return {
+                "ready": False,
+                "remaining_sec": round(cooldown_sec - elapsed, 1),
+                "streak": streak,
+            }
+        effective_streak = streak if (last_ts > 0 and elapsed <= streak_reset_sec) else 0
+        return {
+            "ready": True,
+            "remaining_sec": 0.0,
+            "streak": effective_streak,
+        }
+
+    async def claim_daily_bonus(
+        self,
+        user_id: int,
+        base_rub: float = 5_000.0,
+        streak_step_rub: float = 1_500.0,
+        max_streak: int = 7,
+        bonus_usd: float = 10.0,
+        cooldown_sec: float = 86400.0,
+        streak_reset_sec: float = 172800.0,
+    ) -> Tuple[bool, str, Dict[str, Any]]:
+        now = time.time()
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", user_id)
+                if not row:
+                    return False, "❌ Профиль не найден.", {}
+                user = self._row_to_user(row)
+                last_ts = float(user.get("last_bonus_ts") or 0.0)
+                old_streak = int(user.get("bonus_streak") or 0)
+                elapsed = max(0.0, now - last_ts)
+
+                if last_ts > 0 and elapsed < cooldown_sec:
+                    rem = int(cooldown_sec - elapsed)
+                    hours = rem // 3600
+                    mins = (rem % 3600) // 60
+                    return False, f"⏳ Ежедневный бонус будет доступен через <b>{hours}ч {mins}м</b>.", {"remaining_sec": rem}
+
+                if last_ts > 0 and elapsed <= streak_reset_sec:
+                    new_streak = min(max_streak, old_streak + 1)
+                else:
+                    new_streak = 1
+
+                pass_mult = 1.25 if user.get("has_pass") else 1.0
+                reward_rub = round((base_rub + (new_streak - 1) * streak_step_rub) * pass_mult, 2)
+                reward_usd = round(float(bonus_usd) * (1.2 if user.get("has_pass") else 1.0), 2)
+
+                await conn.execute(
+                    """
+                    UPDATE users
+                    SET rub = ROUND((rub + $1)::numeric, 2),
+                        usd = ROUND((usd + $2)::numeric, 2),
+                        earned_rub = ROUND((earned_rub + $1)::numeric, 2),
+                        last_bonus_ts = $3,
+                        bonus_streak = $4
+                    WHERE user_id = $5
+                    """,
+                    reward_rub,
+                    reward_usd,
+                    now,
+                    new_streak,
+                    user_id,
+                )
+
+        info = {"streak": new_streak, "rub": reward_rub, "usd": reward_usd}
+        msg = (
+            f"🎁 <b>Ежедневный бонус получен!</b> (Стрик: <b>{new_streak} дн.</b>)\n"
+            f"💵 Начислено: <b>+{reward_rub:,.2f} ₽</b>"
+            + (f" и <b>+{reward_usd:,.2f} $</b>" if reward_usd > 0 else "")
+        )
+        return True, msg, info
 
     async def calculate_cups(self, user: Dict[str, Any]) -> int:
         base_cups = int(user.get("cups") or 0)
@@ -2107,6 +2431,28 @@ class Database:
                     return False, "❌ Нужно минимум 2 игрока.", []
                 summary, all_pids = await self._resolve_dice_tx(conn, room_id, float(room["bet_rub"]), players)
                 return True, summary, all_pids
+
+    async def cleanup_stale_dice_rooms(self, max_age_sec: float = 3600.0) -> int:
+        pool = await self.get_pool()
+        refunded = 0
+        async with pool.acquire() as conn:
+            open_rooms = await conn.fetch("SELECT * FROM dice_rooms WHERE status = 'open'")
+            for r in open_rooms:
+                async with conn.transaction():
+                    fresh = await conn.fetchrow("SELECT * FROM dice_rooms WHERE room_id = $1 FOR UPDATE", r["room_id"])
+                    if not fresh or fresh["status"] != "open":
+                        continue
+                    players = [int(x) for x in _decode_json_list(fresh["players_json"])]
+                    bet = round(float(fresh["bet_rub"]), 2)
+                    for pid in players:
+                        await conn.execute(
+                            "UPDATE users SET rub = ROUND((rub + $1)::numeric, 2) WHERE user_id = $2",
+                            bet,
+                            pid,
+                        )
+                    await conn.execute("UPDATE dice_rooms SET status = 'cancelled' WHERE room_id = $1", fresh["room_id"])
+                    refunded += 1
+        return refunded
 
     async def _resolve_dice_tx(self, conn: asyncpg.Connection, room_id: int, bet: float, players: List[int]) -> Tuple[str, List[int]]:
         await conn.execute("UPDATE dice_rooms SET status = 'finished' WHERE room_id = $1", room_id)
