@@ -19,6 +19,7 @@ START_STAMINA = 100
 
 MAX_LEVEL = 20
 MAX_BIZ_UPGRADE_LEVEL = 5
+MAX_ASSET_UPGRADE_LEVEL = 5
 MAX_HOUSES_TOTAL = 15
 
 # Регенерация: желтая энергия (основные работы) и голубая выносливость (продвинутые работы)
@@ -52,6 +53,8 @@ AUCTION_MIN_OUTBID_MULT = 1.10
 MONTH_PASS_PRICE_USD = 250.0
 MONTH_PASS_DURATION_SEC = 30 * 86400
 MYTHIC_SHOP_PRICE_USD = 300.0
+ELITE_CASE_PRICE_USD = 250.0
+PITY_GUARANTEE_EVERY = 20
 
 # Крафт: Мифик 0.01%, Лего 1%, Ничего 10% (5% с пропуском)
 CRAFT_NOTHING_CHANCE_PCT = 10.0
@@ -502,6 +505,8 @@ CARS: Dict[str, Dict[str, Any]] = {
         "name": "Lada 2107",
         "class": "low",
         "price_rub": 65_000,
+        "salvage_rub": 25_000,
+        "shards": 15,
         "work_bonus_pct": 4,
         "cups": 8,
         "desc": "Классика низкого класса: +4% к ЗП, +8 кубков.",
@@ -511,6 +516,8 @@ CARS: Dict[str, Dict[str, Any]] = {
         "name": "Daewoo Nexia",
         "class": "low",
         "price_rub": 110_000,
+        "salvage_rub": 40_000,
+        "shards": 25,
         "work_bonus_pct": 7,
         "cups": 14,
         "desc": "Надёжный седан низкого класса: +7% к ЗП, +14 кубков.",
@@ -520,6 +527,8 @@ CARS: Dict[str, Dict[str, Any]] = {
         "name": "Toyota Camry XV70",
         "class": "mid",
         "price_rub": 280_000,
+        "salvage_rub": 110_000,
+        "shards": 60,
         "work_bonus_pct": 14,
         "cups": 28,
         "desc": "Бизнес-комфорт среднего класса: +14% к ЗП, +28 кубков.",
@@ -529,6 +538,8 @@ CARS: Dict[str, Dict[str, Any]] = {
         "name": "BMW 5-series E39",
         "class": "mid",
         "price_rub": 360_000,
+        "salvage_rub": 145_000,
+        "shards": 80,
         "work_bonus_pct": 18,
         "cups": 36,
         "desc": "Легенда среднего класса: +18% к ЗП, +36 кубков.",
@@ -538,6 +549,8 @@ CARS: Dict[str, Dict[str, Any]] = {
         "name": "BMW M5 CS",
         "class": "prem",
         "price_rub": 750_000,
+        "salvage_rub": 320_000,
+        "shards": 180,
         "work_bonus_pct": 30,
         "cups": 65,
         "desc": "Премиум-спорткар: +30% к ЗП, +65 кубков.",
@@ -547,6 +560,8 @@ CARS: Dict[str, Dict[str, Any]] = {
         "name": "Mercedes-AMG GT 63",
         "class": "prem",
         "price_rub": 950_000,
+        "salvage_rub": 410_000,
+        "shards": 230,
         "work_bonus_pct": 38,
         "cups": 85,
         "desc": "Топовый премиум: +38% к ЗП, +85 кубков.",
@@ -559,6 +574,8 @@ HOUSES: Dict[str, Dict[str, Any]] = {
         "class": "low",
         "class_name": "Комната в общежитии",
         "price_rub": 80_000,
+        "salvage_rub": 30_000,
+        "shards": 18,
         "max_buy": 5,
         "work_bonus_pct": 5,
         "cups": 10,
@@ -569,6 +586,8 @@ HOUSES: Dict[str, Dict[str, Any]] = {
         "class": "mid",
         "class_name": "Квартира в новостройке",
         "price_rub": 260_000,
+        "salvage_rub": 100_000,
+        "shards": 55,
         "max_buy": 5,
         "work_bonus_pct": 12,
         "cups": 25,
@@ -579,12 +598,261 @@ HOUSES: Dict[str, Dict[str, Any]] = {
         "class": "prem",
         "class_name": "Загородная вилла",
         "price_rub": 700_000,
+        "salvage_rub": 290_000,
+        "shards": 165,
         "max_buy": 5,
         "work_bonus_pct": 25,
         "cups": 60,
         "desc": "Премиум-особняк: +25% к ЗП, +60 кубков за объект.",
     },
 }
+
+CASES: Dict[str, Dict[str, Any]] = {
+    "case_auto": {
+        "id": "case_auto",
+        "name": "Автокейс",
+        "emoji": "🚘",
+        "kind": "auto",
+        "currency": "RUB",
+        "price": 120_000.0,
+        "pity_every": PITY_GUARANTEE_EVERY,
+        "normal_weights": {"low": 70.0, "mid": 29.0, "prem": 1.0},
+        "pity_weights": {"mid": 95.0, "prem": 5.0},
+        "desc": "Выпадает авто: 70% обычный, 29% средний, 1% элитный. Каждый 20-й кейс — гарант (95% средний / 5% элитный).",
+    },
+    "case_house": {
+        "id": "case_house",
+        "name": "Жилищный кейс",
+        "emoji": "🏡",
+        "kind": "house",
+        "currency": "RUB",
+        "price": 135_000.0,
+        "pity_every": PITY_GUARANTEE_EVERY,
+        "normal_weights": {"low": 70.0, "mid": 29.0, "prem": 1.0},
+        "pity_weights": {"mid": 95.0, "prem": 5.0},
+        "desc": "Выпадает жильё: 70% обычный, 29% средний, 1% элитный. Каждый 20-й кейс — гарант (95% средний / 5% элитный).",
+    },
+    "case_elite": {
+        "id": "case_elite",
+        "name": "Элитный кейс",
+        "emoji": "👑",
+        "kind": "elite",
+        "currency": "USD",
+        "price": ELITE_CASE_PRICE_USD,
+        "pity_every": 0,
+        "normal_weights": {"mid": 90.0, "prem": 10.0},
+        "pity_weights": {"mid": 90.0, "prem": 10.0},
+        "desc": "Только средний (90%) и элитный (10%) классы авто или жилья за доллары ($).",
+    },
+}
+
+# Магазин БЕЗ прямой продажи машин и домов — вместо них кейсы, аптечки HP, бустеры, ускорители КД и крафт-паки
+SHOP_ITEMS: Dict[str, Dict[str, Any]] = {
+    # Кейсы
+    "case_auto": {
+        "id": "case_auto",
+        "name": "Автокейс",
+        "emoji": "🚘",
+        "category": "case",
+        "currency": "RUB",
+        "price": 120_000.0,
+        "grant_type": "case",
+        "grant_id": "case_auto",
+        "grant_qty": 1,
+        "desc": "Кейс с машинами (70% обычный / 29% средний / 1% элита; гарант на 20-й).",
+    },
+    "case_house": {
+        "id": "case_house",
+        "name": "Жилищный кейс",
+        "emoji": "🏡",
+        "category": "case",
+        "currency": "RUB",
+        "price": 135_000.0,
+        "grant_type": "case",
+        "grant_id": "case_house",
+        "grant_qty": 1,
+        "desc": "Кейс с домами (70% обычный / 29% средний / 1% элита; гарант на 20-й).",
+    },
+    "case_elite": {
+        "id": "case_elite",
+        "name": "Элитный кейс",
+        "emoji": "👑",
+        "category": "case",
+        "currency": "USD",
+        "price": ELITE_CASE_PRICE_USD,
+        "grant_type": "case",
+        "grant_id": "case_elite",
+        "grant_qty": 1,
+        "desc": "Только средний (90%) и элитный (10%) класс авто/домов за $.",
+    },
+    # Аптечки HP
+    "med_small": {
+        "id": "med_small",
+        "name": "Аптечка малая",
+        "emoji": "🩹",
+        "category": "med",
+        "currency": "RUB",
+        "price": 4_500.0,
+        "hp_restore": 35,
+        "desc": "Восстанавливает +35 HP (не выше максимума).",
+    },
+    "med_big": {
+        "id": "med_big",
+        "name": "Аптечка продвинутая",
+        "emoji": "🩺",
+        "category": "med",
+        "currency": "RUB",
+        "price": 10_000.0,
+        "hp_restore": 75,
+        "desc": "Восстанавливает +75 HP.",
+    },
+    "med_full": {
+        "id": "med_full",
+        "name": "Реанимационный набор",
+        "emoji": "💊",
+        "category": "med",
+        "currency": "USD",
+        "price": 25.0,
+        "hp_restore": 999,
+        "desc": "Полностью восстанавливает HP до 100%.",
+    },
+    # Бустеры энергии и выносливости
+    "boost_energy": {
+        "id": "boost_energy",
+        "name": "Бустер энергии",
+        "emoji": "⚡️",
+        "category": "boost",
+        "currency": "RUB",
+        "price": 8_000.0,
+        "energy_restore": 50,
+        "stamina_restore": 0,
+        "desc": "Восстанавливает +50 желтой энергии для базовых работ.",
+    },
+    "boost_stamina": {
+        "id": "boost_stamina",
+        "name": "Бустер выносливости",
+        "emoji": "💧",
+        "category": "boost",
+        "currency": "RUB",
+        "price": 14_000.0,
+        "energy_restore": 0,
+        "stamina_restore": 50,
+        "desc": "Восстанавливает +50 голубой выносливости для продвинутых работ.",
+    },
+    "boost_all_vit": {
+        "id": "boost_all_vit",
+        "name": "Тотальный стимулятор",
+        "emoji": "🔋",
+        "category": "boost",
+        "currency": "USD",
+        "price": 40.0,
+        "energy_restore": 999,
+        "stamina_restore": 999,
+        "hp_restore": 100,
+        "desc": "Полностью восстанавливает энергию, выносливость и HP.",
+    },
+    # Ускорители КД
+    "cd_boost_1": {
+        "id": "cd_boost_1",
+        "name": "Ускоритель КД (1 смена)",
+        "emoji": "⏩",
+        "category": "cd",
+        "currency": "RUB",
+        "price": 9_500.0,
+        "cd_charges": 1,
+        "cd_mult": 0.5,
+        "desc": "Режет время следующей смены на 50%.",
+    },
+    "cd_boost_3": {
+        "id": "cd_boost_3",
+        "name": "Турбо-ускоритель КД (3 смены)",
+        "emoji": "⏭",
+        "category": "cd",
+        "currency": "USD",
+        "price": 30.0,
+        "cd_charges": 3,
+        "cd_mult": 0.25,
+        "desc": "Режет время следующих 3 смен на 75%.",
+    },
+    # Стартовые крафт-наборы и паки ресурсов
+    "pack_starter_craft": {
+        "id": "pack_starter_craft",
+        "name": "Стартовый крафт-набор",
+        "emoji": "🧰",
+        "category": "pack",
+        "currency": "RUB",
+        "price": 18_000.0,
+        "items": {"res_ore": 4, "res_parts": 4, "res_crop": 4},
+        "desc": "4 руды, 4 детали и 4 урожая — хватит на серию базовых крафтов.",
+    },
+    "pack_adv_craft": {
+        "id": "pack_adv_craft",
+        "name": "Продвинутый крафт-пак",
+        "emoji": "📦",
+        "category": "pack",
+        "currency": "RUB",
+        "price": 55_000.0,
+        "items": {"res_ore": 6, "res_parts": 6, "res_crop": 6, "res_alloy": 2, "res_cargo": 1},
+        "desc": "Базовые ресурсы + сплавы и контрактный груз для продвинутого крафта.",
+    },
+    "pack_pro_craft": {
+        "id": "pack_pro_craft",
+        "name": "Синдикат-пак крафта",
+        "emoji": "💠",
+        "category": "pack",
+        "currency": "USD",
+        "price": 95.0,
+        "items": {"res_ore": 10, "res_parts": 10, "res_crop": 10, "res_alloy": 3, "res_cargo": 2, "res_cipher": 2},
+        "desc": "Большой набор ресурсов включая крипто-модули.",
+    },
+}
+
+DAILY_QUEST_TEMPLATES: List[Dict[str, Any]] = [
+    {
+        "code": "q_work_5",
+        "title": "Работяга смены",
+        "desc": "Заверши 5 рабочих смен",
+        "metric": "work_shifts",
+        "target": 5,
+        "reward_rub": 18_000.0,
+        "reward_usd": 0.0,
+        "reward_xp": 80,
+        "reward_shards": 10,
+    },
+    {
+        "code": "q_craft_3",
+        "title": "Мастер цеха",
+        "desc": "Проведи 3 попытки крафта",
+        "metric": "crafts",
+        "target": 3,
+        "reward_rub": 15_000.0,
+        "reward_usd": 5.0,
+        "reward_xp": 75,
+        "reward_shards": 12,
+    },
+    {
+        "code": "q_case_2",
+        "title": "Охотник за кейсами",
+        "desc": "Открой 2 любых кейса",
+        "metric": "cases_opened",
+        "target": 2,
+        "reward_rub": 25_000.0,
+        "reward_usd": 10.0,
+        "reward_xp": 100,
+        "reward_shards": 20,
+    },
+    {
+        "code": "q_dice_win_1",
+        "title": "Удачный бросок",
+        "desc": "Выиграй 1 раз в костях",
+        "metric": "dice_wins",
+        "target": 1,
+        "reward_rub": 20_000.0,
+        "reward_usd": 5.0,
+        "reward_xp": 70,
+        "reward_shards": 10,
+    },
+]
 
 BUSINESSES: Dict[str, Dict[str, Any]] = {
     "biz_stall": {
@@ -860,6 +1128,14 @@ class Database:
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS biz_levels_json TEXT NOT NULL DEFAULT '{}';",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS last_bonus_ts DOUBLE PRECISION NOT NULL DEFAULT 0.0;",
             "ALTER TABLE users ADD COLUMN IF NOT EXISTS bonus_streak INT NOT NULL DEFAULT 0;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS cases_json TEXT NOT NULL DEFAULT '{}';",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS case_shards INT NOT NULL DEFAULT 0;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS auto_pity INT NOT NULL DEFAULT 0;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS house_pity INT NOT NULL DEFAULT 0;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS asset_upgrades_json TEXT NOT NULL DEFAULT '{}';",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS cd_boost_charges INT NOT NULL DEFAULT 0;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS cd_boost_mult DOUBLE PRECISION NOT NULL DEFAULT 1.0;",
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS quests_json TEXT NOT NULL DEFAULT '{}';",
             "CREATE INDEX IF NOT EXISTS idx_users_username_lower ON users (LOWER(username));",
         ]
         for stmt in migrations:
@@ -899,7 +1175,15 @@ class Database:
                     businesses_json TEXT NOT NULL DEFAULT '{}',
                     biz_levels_json TEXT NOT NULL DEFAULT '{}',
                     last_bonus_ts DOUBLE PRECISION NOT NULL DEFAULT 0.0,
-                    bonus_streak INT NOT NULL DEFAULT 0
+                    bonus_streak INT NOT NULL DEFAULT 0,
+                    cases_json TEXT NOT NULL DEFAULT '{}',
+                    case_shards INT NOT NULL DEFAULT 0,
+                    auto_pity INT NOT NULL DEFAULT 0,
+                    house_pity INT NOT NULL DEFAULT 0,
+                    asset_upgrades_json TEXT NOT NULL DEFAULT '{}',
+                    cd_boost_charges INT NOT NULL DEFAULT 0,
+                    cd_boost_mult DOUBLE PRECISION NOT NULL DEFAULT 1.0,
+                    quests_json TEXT NOT NULL DEFAULT '{}'
                 );
 
                 CREATE TABLE IF NOT EXISTS biz_treasury (
@@ -1044,6 +1328,21 @@ class Database:
         d["active_job_ends_at"] = float(d.get("active_job_ends_at") if d.get("active_job_ends_at") is not None else 0.0)
         d["last_bonus_ts"] = float(d.get("last_bonus_ts") if d.get("last_bonus_ts") is not None else 0.0)
         d["bonus_streak"] = int(d.get("bonus_streak") if d.get("bonus_streak") is not None else 0)
+        d["case_shards"] = int(d.get("case_shards") if d.get("case_shards") is not None else 0)
+        d["auto_pity"] = max(0, min(PITY_GUARANTEE_EVERY, int(d.get("auto_pity") or 0)))
+        d["house_pity"] = max(0, min(PITY_GUARANTEE_EVERY, int(d.get("house_pity") or 0)))
+        d["cd_boost_charges"] = max(0, int(d.get("cd_boost_charges") or 0))
+        d["cd_boost_mult"] = float(d.get("cd_boost_mult") if d.get("cd_boost_mult") is not None else 1.0)
+        d["cases"] = {
+            str(k): int(v)
+            for k, v in _decode_json_dict(d.get("cases_json")).items()
+            if int(v) > 0
+        }
+        d["asset_upgrades"] = {
+            str(k): max(1, min(MAX_ASSET_UPGRADE_LEVEL, int(v)))
+            for k, v in _decode_json_dict(d.get("asset_upgrades_json")).items()
+        }
+        d["quests"] = _decode_json_dict(d.get("quests_json"))
         d["inventory"] = {
             str(k): int(v)
             for k, v in _decode_json_dict(d.get("inventory_json")).items()
@@ -1175,6 +1474,9 @@ class Database:
             "houses": "houses_json",
             "businesses": "businesses_json",
             "biz_levels": "biz_levels_json",
+            "cases": "cases_json",
+            "asset_upgrades": "asset_upgrades_json",
+            "quests": "quests_json",
         }
         mapping: Dict[str, Any] = {}
         for k, v in fields.items():
@@ -1398,6 +1700,459 @@ class Database:
             )
         return result
 
+    # ==================== КЕЙСЫ И ГАРАНТ (20-Й КЕЙС) ====================
+
+    def _pick_asset_by_class(self, kind: str, tier_class: str, houses_map: Dict[str, int]) -> Tuple[str, str, str]:
+        if kind == "auto":
+            pool_ids = [cid for cid, cfg in CARS.items() if cfg.get("class") == tier_class]
+            if not pool_ids:
+                pool_ids = list(CARS.keys())
+            chosen_id = random.choice(pool_ids)
+            return "car", chosen_id, f"🚗 {CARS[chosen_id]['name']}"
+
+        if kind == "house":
+            pool_ids = [hid for hid, cfg in HOUSES.items() if cfg.get("class") == tier_class]
+            if not pool_ids:
+                pool_ids = list(HOUSES.keys())
+            chosen_id = random.choice(pool_ids)
+            return "house", chosen_id, f"🏠 {HOUSES[chosen_id]['class_name']}"
+
+        # elite case: выпадают только mid и prem классы (авто или дома)
+        candidates: List[Tuple[str, str, str]] = []
+        for cid, cfg in CARS.items():
+            if cfg.get("class") == tier_class:
+                candidates.append(("car", cid, f"🚗 {cfg['name']}"))
+        for hid, cfg in HOUSES.items():
+            if cfg.get("class") == tier_class:
+                candidates.append(("house", hid, f"🏠 {cfg['class_name']}"))
+        if not candidates:
+            return self._pick_asset_by_class("auto", tier_class, houses_map)
+        return random.choice(candidates)
+
+    async def buy_shop_item(self, user_id: int, item_id: str, qty: int = 1) -> Tuple[bool, str]:
+        qty = max(1, int(qty))
+        cfg = SHOP_ITEMS.get(item_id)
+        if not cfg:
+            return False, "❌ Товар не найден в магазине."
+
+        curr = str(cfg.get("currency") or "RUB").upper()
+        sym = "₽" if curr == "RUB" else "$"
+        bal_col = "rub" if curr == "RUB" else "usd"
+        total_price = round(float(cfg["price"]) * qty, 2)
+
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", user_id)
+                if not row:
+                    return False, "❌ Профиль не найден."
+                user = self._row_to_user(row)
+                if float(user[bal_col]) < total_price:
+                    return False, f"❌ Недостаточно средств (нужно <b>{total_price:,.2f} {sym}</b>)."
+
+                new_bal = round(float(user[bal_col]) - total_price, 2)
+                updates: Dict[str, Any] = {bal_col: new_bal}
+                cat_kind = cfg.get("category")
+
+                if cat_kind == "case":
+                    case_id = str(cfg.get("grant_id") or item_id)
+                    cases = _adjust_count_map(user.get("cases") or {}, case_id, qty * int(cfg.get("grant_qty") or 1))
+                    updates["cases"] = cases
+                elif cat_kind == "med":
+                    hp_add = int(cfg.get("hp_restore") or 0) * qty
+                    max_hp = int(user.get("max_hp") or MAX_HP)
+                    updates["hp"] = min(max_hp, int(user.get("hp") or 0) + hp_add)
+                elif cat_kind == "boost":
+                    e_add = int(cfg.get("energy_restore") or 0) * qty
+                    s_add = int(cfg.get("stamina_restore") or 0) * qty
+                    hp_add = int(cfg.get("hp_restore") or 0) * qty
+                    updates["energy"] = min(int(user.get("max_energy") or START_ENERGY), int(user.get("energy") or 0) + e_add)
+                    updates["stamina"] = min(int(user.get("max_stamina") or START_STAMINA), int(user.get("stamina") or 0) + s_add)
+                    if hp_add > 0:
+                        updates["hp"] = min(int(user.get("max_hp") or MAX_HP), int(user.get("hp") or 0) + hp_add)
+                elif cat_kind == "cd":
+                    charges = int(cfg.get("cd_charges") or 1) * qty
+                    new_mult = min(float(user.get("cd_boost_mult") or 1.0), float(cfg.get("cd_mult") or 1.0))
+                    updates["cd_boost_charges"] = int(user.get("cd_boost_charges") or 0) + charges
+                    updates["cd_boost_mult"] = new_mult
+                elif cat_kind == "pack":
+                    inv = dict(user.get("inventory") or {})
+                    for res_id, res_qty in (cfg.get("items") or {}).items():
+                        inv = _adjust_count_map(inv, str(res_id), int(res_qty) * qty)
+                    updates["inventory"] = inv
+
+                await self.save_user_fields(user_id, updates)
+
+        return True, f"✅ Куплено: <b>{cfg['emoji']} {cfg['name']}</b> (x{qty}) за <b>{total_price:,.2f} {sym}</b>."
+
+    async def open_case(self, user_id: int, case_id: str, buy_if_missing: bool = False) -> Tuple[bool, str, Dict[str, Any]]:
+        c_cfg = CASES.get(case_id)
+        if not c_cfg:
+            return False, "❌ Кейс не найден.", {}
+
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", user_id)
+                if not row:
+                    return False, "❌ Профиль не найден.", {}
+                user = self._row_to_user(row)
+                cases = dict(user.get("cases") or {})
+                cur_cases = int(cases.get(case_id, 0))
+
+                extra_rub = float(user.get("rub") or 0.0)
+                extra_usd = float(user.get("usd") or 0.0)
+                if cur_cases <= 0:
+                    if not buy_if_missing:
+                        return False, f"❌ У вас нет «<b>{c_cfg['name']}</b>». Купите его в магазине.", {}
+                    price = round(float(c_cfg["price"]), 2)
+                    if c_cfg["currency"] == "RUB":
+                        if extra_rub < price:
+                            return False, f"❌ Недостаточно рублей на кейс (нужно <b>{price:,.0f} ₽</b>).", {}
+                        extra_rub = round(extra_rub - price, 2)
+                    else:
+                        if extra_usd < price:
+                            return False, f"❌ Недостаточно долларов на кейс (нужно <b>{price:,.2f} $</b>).", {}
+                        extra_usd = round(extra_usd - price, 2)
+                else:
+                    cases = _adjust_count_map(cases, case_id, -1)
+
+                kind = str(c_cfg["kind"])
+                pity_every = int(c_cfg.get("pity_every") or 0)
+                auto_pity = int(user.get("auto_pity") or 0)
+                house_pity = int(user.get("house_pity") or 0)
+                pity_triggered = False
+
+                if kind == "auto" and pity_every > 0:
+                    auto_pity += 1
+                    if auto_pity >= pity_every:
+                        pity_triggered = True
+                        auto_pity = 0
+                elif kind == "house" and pity_every > 0:
+                    house_pity += 1
+                    if house_pity >= pity_every:
+                        pity_triggered = True
+                        house_pity = 0
+
+                weights = c_cfg["pity_weights"] if pity_triggered else c_cfg["normal_weights"]
+                tiers = list(weights.keys())
+                tier_weights = [float(weights[t]) for t in tiers]
+                chosen_tier = random.choices(tiers, weights=tier_weights, k=1)[0]
+
+                houses_map = dict(user.get("houses") or {})
+                cars_list = list(user.get("cars") or [])
+                asset_kind, asset_id, asset_label = self._pick_asset_by_class(kind, chosen_tier, houses_map)
+
+                extra_note = ""
+                if asset_kind == "car":
+                    cars_list.append(asset_id)
+                else:
+                    total_houses = sum(int(v) for v in houses_map.values())
+                    h_cfg = HOUSES.get(asset_id) or {}
+                    max_same = int(h_cfg.get("max_buy") or 5)
+                    cur_same = int(houses_map.get(asset_id, 0))
+                    if total_houses < MAX_HOUSES_TOTAL and cur_same < max_same:
+                        houses_map = _adjust_count_map(houses_map, asset_id, 1)
+                    else:
+                        comp_rub = round(float(h_cfg.get("salvage_rub") or 30_000.0), 2)
+                        extra_rub = round(extra_rub + comp_rub, 2)
+                        extra_note = f"\n♻️ Достигнут лимит жилья — выдана компенсация <b>+{comp_rub:,.0f} ₽</b>."
+
+                updates: Dict[str, Any] = {
+                    "rub": extra_rub,
+                    "usd": extra_usd,
+                    "cases": cases,
+                    "cars": cars_list,
+                    "houses": houses_map,
+                    "auto_pity": auto_pity,
+                    "house_pity": house_pity,
+                }
+                await self.save_user_fields(user_id, updates)
+
+        tier_names = {"low": "Обычный", "mid": "Средний класс", "prem": "Элитный класс"}
+        pity_badge = " (✨ ГАРАНТ x20!)" if pity_triggered else ""
+        info = {
+            "case_id": case_id,
+            "asset_kind": asset_kind,
+            "asset_id": asset_id,
+            "tier": chosen_tier,
+            "pity_triggered": pity_triggered,
+        }
+        msg = (
+            f"{c_cfg['emoji']} <b>Открыт {c_cfg['name']}</b>{pity_badge}\n"
+            f"🎁 Выпало: <b>{asset_label}</b>\n"
+            f"🏷 Класс: <b>{tier_names.get(chosen_tier, chosen_tier)}</b>{extra_note}"
+        )
+        return True, msg, info
+
+    # ==================== ТЮНИНГ И РАЗБОР ДУБЛЕЙ ====================
+
+    async def upgrade_car(self, user_id: int, car_id: str) -> Tuple[bool, str]:
+        cfg = CARS.get(car_id)
+        if not cfg:
+            return False, "❌ Машина не найдена."
+
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", user_id)
+                if not row:
+                    return False, "❌ Профиль не найден."
+                user = self._row_to_user(row)
+                if car_id not in (user.get("cars") or []):
+                    return False, "❌ У вас нет этой машины."
+
+                upgrades = dict(user.get("asset_upgrades") or {})
+                cur_lvl = int(upgrades.get(car_id, 1))
+                if cur_lvl >= MAX_ASSET_UPGRADE_LEVEL:
+                    return False, f"❌ Машина уже прокачана до максимума ({MAX_ASSET_UPGRADE_LEVEL} ур.)."
+
+                cost = round(float(cfg["price_rub"]) * 0.35 * cur_lvl, 2)
+                if float(user["rub"]) < cost:
+                    return False, f"❌ Для тюнинга нужно <b>{cost:,.0f} ₽</b>."
+
+                new_lvl = cur_lvl + 1
+                upgrades[car_id] = new_lvl
+                await self.save_user_fields(
+                    user_id,
+                    {
+                        "rub": round(float(user["rub"]) - cost, 2),
+                        "asset_upgrades": upgrades,
+                    },
+                )
+
+        return True, (
+            f"🔧 <b>Тюнинг выполнен — {cfg['name']}</b>\n"
+            f"📈 Уровень: <b>{cur_lvl} → {new_lvl}</b> (+{(new_lvl - 1) * 3}% к ЗП и +{(new_lvl - 1) * 10} кубков за объект)."
+        )
+
+    async def upgrade_house(self, user_id: int, house_id: str) -> Tuple[bool, str]:
+        cfg = HOUSES.get(house_id)
+        if not cfg:
+            return False, "❌ Дом не найден."
+
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", user_id)
+                if not row:
+                    return False, "❌ Профиль не найден."
+                user = self._row_to_user(row)
+                if int((user.get("houses") or {}).get(house_id, 0)) <= 0:
+                    return False, "❌ У вас нет этого жилья."
+
+                upgrades = dict(user.get("asset_upgrades") or {})
+                cur_lvl = int(upgrades.get(house_id, 1))
+                if cur_lvl >= MAX_ASSET_UPGRADE_LEVEL:
+                    return False, f"❌ Жильё уже улучшено до максимума ({MAX_ASSET_UPGRADE_LEVEL} ур.)."
+
+                cost = round(float(cfg["price_rub"]) * 0.35 * cur_lvl, 2)
+                if float(user["rub"]) < cost:
+                    return False, f"❌ Для улучшения нужно <b>{cost:,.0f} ₽</b>."
+
+                new_lvl = cur_lvl + 1
+                upgrades[house_id] = new_lvl
+                await self.save_user_fields(
+                    user_id,
+                    {
+                        "rub": round(float(user["rub"]) - cost, 2),
+                        "asset_upgrades": upgrades,
+                    },
+                )
+
+        return True, (
+            f"🏗 <b>Ремонт завершён — {cfg['class_name']}</b>\n"
+            f"📈 Уровень: <b>{cur_lvl} → {new_lvl}</b> (+{(new_lvl - 1) * 3}% к ЗП и +{(new_lvl - 1) * 10} кубков за объект)."
+        )
+
+    async def salvage_duplicate_car(self, user_id: int, car_id: str, mode: str = "rub") -> Tuple[bool, str]:
+        cfg = CARS.get(car_id)
+        if not cfg:
+            return False, "❌ Машина не найдена."
+        mode = (mode or "rub").lower().strip()
+        if mode not in ("rub", "shards"):
+            return False, "❌ Режим разбора должен быть 'rub' или 'shards'."
+
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", user_id)
+                if not row:
+                    return False, "❌ Профиль не найден."
+                user = self._row_to_user(row)
+                cars = list(user.get("cars") or [])
+                if cars.count(car_id) < 2:
+                    return False, "❌ Разобрать можно только дубликат (нужно минимум 2 одинаковых авто)."
+
+                cars.remove(car_id)
+                if mode == "rub":
+                    gain = round(float(cfg.get("salvage_rub") or 25_000.0), 2)
+                    await self.save_user_fields(
+                        user_id,
+                        {
+                            "cars": cars,
+                            "rub": round(float(user["rub"]) + gain, 2),
+                            "earned_rub": round(float(user["earned_rub"]) + gain, 2),
+                        },
+                    )
+                    return True, f"♻️ Дубликат <b>{cfg['name']}</b> разобран: получено <b>+{gain:,.0f} ₽</b>."
+
+                shards_gain = int(cfg.get("shards") or 15)
+                await self.save_user_fields(
+                    user_id,
+                    {
+                        "cars": cars,
+                        "case_shards": int(user.get("case_shards") or 0) + shards_gain,
+                    },
+                )
+                return True, f"🧩 Дубликат <b>{cfg['name']}</b> переплавлен: получено <b>+{shards_gain} осколков кейсов</b>."
+
+    async def craft_case_from_shards(self, user_id: int, case_id: str = "case_auto", shards_cost: int = 100) -> Tuple[bool, str]:
+        if case_id not in CASES:
+            return False, "❌ Неизвестный кейс."
+        shards_cost = max(10, int(shards_cost))
+
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", user_id)
+                if not row:
+                    return False, "❌ Профиль не найден."
+                user = self._row_to_user(row)
+                cur_shards = int(user.get("case_shards") or 0)
+                if cur_shards < shards_cost:
+                    return False, f"❌ Недостаточно осколков (нужно <b>{shards_cost}</b>, у вас <b>{cur_shards}</b>)."
+
+                cases = _adjust_count_map(user.get("cases") or {}, case_id, 1)
+                await self.save_user_fields(
+                    user_id,
+                    {
+                        "case_shards": cur_shards - shards_cost,
+                        "cases": cases,
+                    },
+                )
+
+        c_cfg = CASES[case_id]
+        return True, f"✨ Собрано из осколков: <b>{c_cfg['emoji']} {c_cfg['name']}</b> (+1)!"
+
+    # ==================== КВЕСТЫ ====================
+
+    async def get_or_refresh_quests(self, user_id: int) -> List[Dict[str, Any]]:
+        user = await self.get_user(user_id)
+        if not user:
+            return []
+        now = time.time()
+        q_state = dict(user.get("quests") or {})
+        reset_at = float(q_state.get("reset_at") or 0.0)
+        items = q_state.get("items")
+
+        if not isinstance(items, list) or len(items) == 0 or now >= reset_at:
+            fresh_items: List[Dict[str, Any]] = []
+            for tpl in DAILY_QUEST_TEMPLATES:
+                fresh_items.append(
+                    {
+                        "code": tpl["code"],
+                        "title": tpl["title"],
+                        "desc": tpl["desc"],
+                        "metric": tpl["metric"],
+                        "progress": 0,
+                        "target": int(tpl["target"]),
+                        "claimed": False,
+                        "reward_rub": float(tpl["reward_rub"]),
+                        "reward_usd": float(tpl["reward_usd"]),
+                        "reward_xp": int(tpl["reward_xp"]),
+                        "reward_shards": int(tpl["reward_shards"]),
+                    }
+                )
+            q_state = {"reset_at": now + 86400.0, "items": fresh_items}
+            await self.save_user_fields(user_id, {"quests": q_state})
+            return fresh_items
+
+        return items
+
+    async def record_quest_progress(self, user_id: int, metric: str, amount: int = 1) -> None:
+        if amount <= 0:
+            return
+        items = await self.get_or_refresh_quests(user_id)
+        if not items:
+            return
+        user = await self.get_user(user_id)
+        if not user:
+            return
+        q_state = dict(user.get("quests") or {})
+        changed = False
+        for q in items:
+            if q.get("metric") == metric and not q.get("claimed"):
+                cur_p = int(q.get("progress") or 0)
+                tgt = int(q.get("target") or 1)
+                if cur_p < tgt:
+                    q["progress"] = min(tgt, cur_p + int(amount))
+                    changed = True
+        if changed:
+            q_state["items"] = items
+            await self.save_user_fields(user_id, {"quests": q_state})
+
+    async def claim_quest_reward(self, user_id: int, quest_code: str) -> Tuple[bool, str]:
+        items = await self.get_or_refresh_quests(user_id)
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow("SELECT * FROM users WHERE user_id = $1 FOR UPDATE", user_id)
+                if not row:
+                    return False, "❌ Профиль не найден."
+                user = self._row_to_user(row)
+                q_state = dict(user.get("quests") or {})
+                q_list = list(q_state.get("items") or items)
+                target_q: Optional[Dict[str, Any]] = None
+                for q in q_list:
+                    if q.get("code") == quest_code:
+                        target_q = q
+                        break
+
+                if not target_q:
+                    return False, "❌ Квест не найден."
+                if target_q.get("claimed"):
+                    return False, "❌ Награда за этот квест уже получена."
+                if int(target_q.get("progress") or 0) < int(target_q.get("target") or 1):
+                    return False, "❌ Квест ещё не выполнен."
+
+                target_q["claimed"] = True
+                q_state["items"] = q_list
+
+                r_rub = round(float(target_q.get("reward_rub") or 0.0), 2)
+                r_usd = round(float(target_q.get("reward_usd") or 0.0), 2)
+                r_xp = int(target_q.get("reward_xp") or 0)
+                r_shards = int(target_q.get("reward_shards") or 0)
+
+                new_xp = int(user["xp"]) + r_xp
+                new_lvl = compute_level_from_xp(new_xp)
+
+                await self.save_user_fields(
+                    user_id,
+                    {
+                        "rub": round(float(user["rub"]) + r_rub, 2),
+                        "usd": round(float(user["usd"]) + r_usd, 2),
+                        "earned_rub": round(float(user["earned_rub"]) + r_rub, 2),
+                        "xp": new_xp,
+                        "level": new_lvl,
+                        "case_shards": int(user.get("case_shards") or 0) + r_shards,
+                        "quests": q_state,
+                    },
+                )
+
+        parts: List[str] = []
+        if r_rub > 0:
+            parts.append(f"<b>+{r_rub:,.0f} ₽</b>")
+        if r_usd > 0:
+            parts.append(f"<b>+{r_usd:,.2f} $</b>")
+        if r_shards > 0:
+            parts.append(f"<b>+{r_shards} осколков</b>")
+        if r_xp > 0:
+            parts.append(f"<b>+{r_xp} XP</b>")
+        return True, f"🎯 Квест «<b>{target_q['title']}</b>» выполнен! Награда: " + " · ".join(parts)
+
+    # ==================== БОНУС, БАНК, РАБОТЫ, МАРКЕТ, АРЕНДА, АУКЦИОН, КАЗИНО ====================
+
     async def get_bonus_state(self, user_id: int, cooldown_sec: float = 86400.0, streak_reset_sec: float = 172800.0) -> Dict[str, Any]:
         user = await self.get_user(user_id)
         if not user:
@@ -1483,12 +2238,20 @@ class Database:
 
     async def calculate_cups(self, user: Dict[str, Any]) -> int:
         base_cups = int(user.get("cups") or 0)
-        car_cups = sum(int(CARS[cid].get("cups", 0)) for cid in (user.get("cars") or []) if cid in CARS)
-        house_cups = sum(
-            int(HOUSES[hid].get("cups", 0)) * int(cnt)
-            for hid, cnt in (user.get("houses") or {}).items()
-            if hid in HOUSES and int(cnt) > 0
-        )
+        upgrades = user.get("asset_upgrades") or {}
+
+        car_cups = 0
+        for cid in (user.get("cars") or []):
+            if cid in CARS:
+                u_lvl = max(1, min(MAX_ASSET_UPGRADE_LEVEL, int(upgrades.get(cid, 1))))
+                car_cups += int(CARS[cid].get("cups", 0)) + (u_lvl - 1) * 10
+
+        house_cups = 0
+        for hid, cnt in (user.get("houses") or {}).items():
+            if hid in HOUSES and int(cnt) > 0:
+                u_lvl = max(1, min(MAX_ASSET_UPGRADE_LEVEL, int(upgrades.get(hid, 1))))
+                house_cups += (int(HOUSES[hid].get("cups", 0)) + (u_lvl - 1) * 10) * int(cnt)
+
         biz_levels = user.get("biz_levels") or {}
         biz_cups = 0
         for bid, cnt in (user.get("businesses") or {}).items():
@@ -1622,13 +2385,16 @@ class Database:
         level_mult = 1.0 + max(0, lvl - 1) * 0.025
         pass_mult = 1.25 if user.get("has_pass") else 1.0
 
+        upgrades = user.get("asset_upgrades") or {}
         asset_bonus_pct = 0.0
         for cid in (user.get("cars") or []):
             if cid in CARS:
-                asset_bonus_pct += float(CARS[cid].get("work_bonus_pct", 0))
+                u_lvl = max(1, min(MAX_ASSET_UPGRADE_LEVEL, int(upgrades.get(cid, 1))))
+                asset_bonus_pct += float(CARS[cid].get("work_bonus_pct", 0)) + (u_lvl - 1) * 3.0
         for hid, cnt in (user.get("houses") or {}).items():
             if hid in HOUSES and int(cnt) > 0:
-                asset_bonus_pct += float(HOUSES[hid].get("work_bonus_pct", 0)) * int(cnt)
+                u_lvl = max(1, min(MAX_ASSET_UPGRADE_LEVEL, int(upgrades.get(hid, 1))))
+                asset_bonus_pct += (float(HOUSES[hid].get("work_bonus_pct", 0)) + (u_lvl - 1) * 3.0) * int(cnt)
         for bid, cnt in (user.get("businesses") or {}).items():
             if bid in BUSINESSES and int(cnt) > 0 and not BUSINESSES[bid].get("limited"):
                 lvl_b = max(1, min(MAX_BIZ_UPGRADE_LEVEL, int((user.get("biz_levels") or {}).get(bid, 1))))
@@ -1671,7 +2437,7 @@ class Database:
             return False, f"❌ Нужен {req_lvl} уровень (у вас {lvl}).", 0.0, None
 
         if int(user.get("hp") or 0) <= 0:
-            return False, "❌ У вас закончилось HP! Восстановите его едой в магазине.", 0.0, None
+            return False, "❌ У вас закончилось HP! Купите аптечку в магазине.", 0.0, None
 
         is_basic = job.get("tier") == "basic"
         cost = int(job["energy"])
@@ -1681,10 +2447,17 @@ class Database:
             return False, f"❌ Недостаточно выносливости (нужно {cost}).", 0.0, None
 
         _, cd_mult = self._calc_work_bonus_multiplier(user, job_id)
+        cd_charges = int(user.get("cd_boost_charges") or 0)
+        if cd_charges > 0:
+            cd_mult = min(cd_mult, float(user.get("cd_boost_mult") or 1.0))
+            cd_charges -= 1
+
         actual_duration = max(0.0, round(float(job["duration_sec"]) * cd_mult, 2))
 
         updates: Dict[str, Any] = {
             "hp": max(0, int(user["hp"]) - int(job.get("hp_loss", 1))),
+            "cd_boost_charges": cd_charges,
+            "cd_boost_mult": 1.0 if cd_charges <= 0 else float(user.get("cd_boost_mult") or 1.0),
         }
         if is_basic:
             updates["energy"] = max(0, int(user["energy"]) - cost)
