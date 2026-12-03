@@ -224,6 +224,22 @@ def profile_kb() -> InlineKeyboardMarkup:
     )
 
 
+@dp.message(Command("menu"))
+async def cmd_menu(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    if not message.from_user:
+        return
+    await db.ensure_user(
+        user_id=message.from_user.id,
+        username=message.from_user.username or "",
+        full_name=message.from_user.full_name or "Игрок",
+    )
+    await message.answer(
+        "📋 <b>Главное меню</b>\nВыберите раздел на клавиатуре ниже:",
+        reply_markup=main_reply_keyboard(),
+    )
+
+
 @dp.message(CommandStart())
 @dp.message(F.text == "👤 Профиль")
 async def cmd_profile(message: Message, state: FSMContext) -> None:
@@ -238,7 +254,8 @@ async def cmd_profile(message: Message, state: FSMContext) -> None:
     await db.accrue_bank_interest(message.from_user.id)
     fresh = await db.get_user(message.from_user.id) or user
     text = await render_profile_text(fresh)
-    await message.answer(text, reply_markup=profile_kb())
+    await message.answer(text, reply_markup=main_reply_keyboard())
+    await message.answer("Быстрые действия по профилю:", reply_markup=profile_kb())
 
 
 @dp.callback_query(F.data == "prof:refresh")
@@ -847,7 +864,8 @@ async def cmd_shop(message: Message, state: FSMContext) -> None:
         return
     user = await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
     text, kb = await render_shop_tab(user, "case")
-    await message.answer(text, reply_markup=kb)
+    await message.answer(text, reply_markup=main_reply_keyboard())
+    await message.answer("Разделы магазина:", reply_markup=kb)
 
 
 @dp.callback_query(F.data.startswith("shop:tab:"))
@@ -1082,7 +1100,8 @@ async def cmd_jobs(message: Message, state: FSMContext) -> None:
     if not message.from_user:
         return
     user = await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
-    await message.answer(await render_jobs_menu(user), reply_markup=_jobs_list_kb(user))
+    await message.answer(await render_jobs_menu(user), reply_markup=main_reply_keyboard())
+    await message.answer("Список профессий:", reply_markup=_jobs_list_kb(user))
 
 
 @dp.callback_query(F.data == "job:menu")
@@ -1176,7 +1195,8 @@ async def cmd_craft(message: Message, state: FSMContext) -> None:
     if not message.from_user:
         return
     user = await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
-    await message.answer(await render_craft_home(user), reply_markup=_craft_grid_kb())
+    await message.answer(await render_craft_home(user), reply_markup=main_reply_keyboard())
+    await message.answer("Профессии крафта:", reply_markup=_craft_grid_kb())
 
 
 @dp.callback_query(F.data == "craft:open")
@@ -1425,7 +1445,8 @@ async def cmd_market(message: Message, state: FSMContext) -> None:
     if not message.from_user:
         return
     user = await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
-    await message.answer(await render_market_overview(user), reply_markup=_market_kb())
+    await message.answer(await render_market_overview(user), reply_markup=main_reply_keyboard())
+    await message.answer("Действия на маркете:", reply_markup=_market_kb())
 
 
 @dp.callback_query(F.data == "mkt:home")
@@ -1678,7 +1699,8 @@ async def cmd_auction(message: Message, state: FSMContext) -> None:
     if not message.from_user:
         return
     await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
-    await message.answer(await render_auctions_text(), reply_markup=_auction_kb())
+    await message.answer(await render_auctions_text(), reply_markup=main_reply_keyboard())
+    await message.answer("Управление аукционом:", reply_markup=_auction_kb())
 
 
 @dp.callback_query(F.data == "auc:refresh")
@@ -1892,7 +1914,8 @@ async def cmd_businesses(message: Message, state: FSMContext) -> None:
     if not message.from_user:
         return
     user = await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
-    await message.answer(await render_businesses_overview(user, "reg"), reply_markup=_biz_menu_kb())
+    await message.answer(await render_businesses_overview(user, "reg"), reply_markup=main_reply_keyboard())
+    await message.answer("Управление бизнесами:", reply_markup=_biz_menu_kb())
 
 
 @dp.callback_query(F.data.startswith("biz:tab:"))
@@ -2048,8 +2071,9 @@ async def cmd_casino(message: Message, state: FSMContext) -> None:
         "Выберите игру:\n"
         "• 🃏 <b>Блэкджек</b> — игра против дилера до 21\n"
         "• 🎲 <b>Кости</b> — многопользовательская комната (2–5 игроков)",
-        reply_markup=_casino_home_kb(),
+        reply_markup=main_reply_keyboard(),
     )
+    await message.answer("Игры казино:", reply_markup=_casino_home_kb())
 
 
 @dp.callback_query(F.data == "cas:home")
@@ -2320,7 +2344,8 @@ async def cmd_bank(message: Message, state: FSMContext) -> None:
     fresh = await db.get_user(message.from_user.id)
     prefix = f"📈 Начислены проценты по вкладу: <b>+{accrued:,.2f} ₽</b>\n\n" if accrued > 0 else ""
     if fresh:
-        await message.answer(prefix + await render_bank_text(fresh), reply_markup=_bank_kb())
+        await message.answer(prefix + await render_bank_text(fresh), reply_markup=main_reply_keyboard())
+        await message.answer("Операции в банке:", reply_markup=_bank_kb())
 
 
 @dp.callback_query(F.data == "bank:dep")
@@ -2526,7 +2551,8 @@ async def cmd_ratings(message: Message, state: FSMContext) -> None:
     if not message.from_user:
         return
     await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
-    await message.answer(await render_top_text("cups"), reply_markup=_ratings_kb())
+    await message.answer(await render_top_text("cups"), reply_markup=main_reply_keyboard())
+    await message.answer("Выберите категорию рейтинга:", reply_markup=_ratings_kb())
 
 
 @dp.callback_query(F.data.startswith("top:"))
@@ -2592,7 +2618,8 @@ async def cmd_guides(message: Message, state: FSMContext) -> None:
     if not message.from_user:
         return
     await db.ensure_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "Игрок")
-    await message.answer(render_guide_text("work"), reply_markup=_guides_kb())
+    await message.answer(render_guide_text("work"), reply_markup=main_reply_keyboard())
+    await message.answer("Выберите тему гайда:", reply_markup=_guides_kb())
 
 
 @dp.callback_query(F.data.startswith("guide:"))
