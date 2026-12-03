@@ -1,4 +1,3 @@
-import asyncio
 import json
 import os
 import random
@@ -657,7 +656,6 @@ SHOP_ITEMS: Dict[str, Dict[str, Any]] = {
 # ==================== БИЗНЕСЫ ====================
 
 BUSINESSES: Dict[str, Dict[str, Any]] = {
-    # 3 обычных бизнеса (до 3 шт. каждого на аккаунт)
     "biz_kiosk": {
         "name": "Уличный ларёк",
         "emoji": "🏪",
@@ -685,7 +683,6 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "income_per_hr": 8_200.0,
         "desc": "Доходный сервисный цех.",
     },
-    # 3 лимитированных бизнеса на витрине (строго 1 шт. на сервер, срок 14 дней, кулдаун 21 день)
     "biz_bank": {
         "name": "Центральный Банк",
         "emoji": "🏦",
@@ -713,7 +710,6 @@ BUSINESSES: Dict[str, Dict[str, Any]] = {
         "income_per_hr": 22_000.0,
         "desc": "Флагманское игорное заведение сервера.",
     },
-    # Бизнесы, привязанные к работам — только через Аукцион (срок 14 дней, кулдаун 21 день)
     "biz_job_mine": {
         "name": "Карьер «Шахта»",
         "emoji": "⛏",
@@ -926,9 +922,9 @@ def compute_level_from_xp(xp: int) -> int:
 def _bj_hand_value(cards: List[str]) -> int:
     total = 0
     aces = 0
+    r_map = dict(BJ_RANKS)
     for c in cards:
         rank = c[:-2] if len(c) >= 3 else c[:-1]
-        r_map = dict(BJ_RANKS)
         v = r_map.get(rank, 10)
         total += v
         if rank == "A":
@@ -2909,10 +2905,7 @@ class Database:
                             json.dumps(paid, ensure_ascii=False),
                             json.dumps(cds, ensure_ascii=False),
                         )
-        await self._seed_job_auctions(await self.get_pool().acquire().__aenter__()) if False else None
-        pool2 = await self.get_pool()
-        async with pool2.acquire() as conn2:
-            await self._seed_job_auctions(conn2)
+            await self._seed_job_auctions(conn)
         return notes
 
     async def buy_business(self, user_id: int, biz_id: str) -> Tuple[bool, str]:
