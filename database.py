@@ -1176,8 +1176,24 @@ class Database:
         for col, col_def in user_cols.items():
             await conn.execute(f"ALTER TABLE users ADD COLUMN IF NOT EXISTS {col} {col_def}")
 
-        await conn.execute("ALTER TABLE auctions ADD COLUMN IF NOT EXISTS currency TEXT NOT NULL DEFAULT 'RUB'")
+        auction_cols = {
+            "seller_id": "BIGINT NOT NULL DEFAULT 0",
+            "item_type": "TEXT NOT NULL DEFAULT 'biz'",
+            "item_id": "TEXT NOT NULL DEFAULT ''",
+            "item_name": "TEXT NOT NULL DEFAULT ''",
+            "currency": "TEXT NOT NULL DEFAULT 'RUB'",
+            "min_price": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
+            "current_bid": "DOUBLE PRECISION NOT NULL DEFAULT 0.0",
+            "highest_bidder_id": "BIGINT",
+            "ends_at": f"DOUBLE PRECISION NOT NULL DEFAULT {now + AUCTION_DURATION_SEC}",
+            "status": "TEXT NOT NULL DEFAULT 'active'",
+        }
+        for col, col_def in auction_cols.items():
+            await conn.execute(f"ALTER TABLE auctions ADD COLUMN IF NOT EXISTS {col} {col_def}")
+
         await conn.execute("ALTER TABLE dice_rooms ADD COLUMN IF NOT EXISTS created_at DOUBLE PRECISION NOT NULL DEFAULT 0.0")
+        await conn.execute("ALTER TABLE market_listings ADD COLUMN IF NOT EXISTS created_at DOUBLE PRECISION NOT NULL DEFAULT 0.0")
+        await conn.execute("ALTER TABLE rentals ADD COLUMN IF NOT EXISTS ends_at DOUBLE PRECISION NOT NULL DEFAULT 0.0")
 
     async def close(self) -> None:
         if self._pool is not None:
