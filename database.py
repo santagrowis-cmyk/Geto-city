@@ -20,11 +20,9 @@ MAX_ENERGY: int = 100
 START_STAMINA: int = 100
 MAX_STAMINA: int = 100
 
-# Восстановление энергии и выносливости: +1 ед. каждые 60 сек.
 ENERGY_REGEN_SEC: int = 60
 STAMINA_REGEN_SEC: int = 60
 
-# Срок жизни лимитированного бизнеса (14 дней) и кулдаун на повторную покупку того же лимита (21 день)
 LIMITED_BIZ_DURATION_SEC: int = 14 * 86400
 LIMITED_BIZ_COOLDOWN_SEC: int = 21 * 86400
 LIMITED_BIZ_AUCTION_REFUND_RATE: float = 0.50
@@ -53,20 +51,17 @@ LEVEL_XP_THRESHOLDS: Dict[int, int] = {
     20: 23_000,
 }
 
-# Банк: вклад +10% каждые 12 часов; пополнение -2%, снятие -3%
 BANK_INTEREST_RATE: float = 0.10
 BANK_PERIOD_SEC: int = 12 * 3600
 BANK_DEPOSIT_FEE: float = 0.02
 BANK_WITHDRAW_FEE: float = 0.03
 
-# Кейсы и гарант (каждый 20-й кейс)
 PITY_GUARANTEE_EVERY: int = 20
 ELITE_CASE_PRICE_USD: float = 50.0
 MYTHIC_SHOP_PRICE_USD: float = 150.0
 MONTH_PASS_PRICE_USD: float = 15.0
 MONTH_PASS_DURATION_SEC: int = 30 * 86400
 
-# Крафт и редкости
 CRAFT_NOTHING_CHANCE_PCT: float = 20.0
 CRAFT_PASS_NOTHING_CHANCE_PCT: float = 10.0
 MYTHIC_DROP_CHANCE_PCT: float = 0.25
@@ -99,7 +94,6 @@ CRAFT_SALVAGE_SHARDS: Dict[str, int] = {
     "Мифический": 200,
 }
 
-# Маркет, аренда, аукцион
 MARKET_FEE_RATE: float = 0.05
 MARKET_MAX_LOTS: int = 10
 RENTAL_MIN_HOURS: int = 1
@@ -107,7 +101,6 @@ RENTAL_MAX_HOURS: int = 72
 AUCTION_DURATION_SEC: int = 48 * 3600
 AUCTION_MIN_OUTBID_MULT: float = 1.10
 
-# Бизнесы: 3 обычных (до 3 шт. на аккаунт) + 3 лимитированных на витрине (1 шт. на сервер) + лоты работ на аукционе
 MAX_REGULAR_BIZ_PER_USER: int = 3
 MAX_BIZ_UPGRADE_LEVEL: int = 5
 MAX_ASSET_UPGRADE_LEVEL: int = 5
@@ -924,7 +917,7 @@ def _bj_hand_value(cards: List[str]) -> int:
     aces = 0
     r_map = dict(BJ_RANKS)
     for c in cards:
-        rank = c[:-2] if len(c) >= 3 else c[:-1]
+        rank = "10" if c.startswith("10") else c[:-1]
         v = r_map.get(rank, 10)
         total += v
         if rank == "A":
@@ -1440,29 +1433,35 @@ class Database:
     async def give_item(self, user_id: int, item_id: str, qty: int = 1) -> None:
         if qty <= 0:
             return
-        u = await self.get_user(user_id)
-        if not u:
-            return
-        inv = dict(u.get("inventory") or {})
-        inv[item_id] = int(inv.get(item_id, 0)) + int(qty)
-        await self.save_user_fields(user_id, {"inventory": inv})
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow("SELECT inventory_json FROM users WHERE user_id = $1 FOR UPDATE", int(user_id))
+                if not row:
+                    return
+                inv = json.loads(row["inventory_json"] or "{}")
+                inv[item_id] = int(inv.get(item_id, 0)) + int(qty)
+                await conn.execute("UPDATE users SET inventory_json = $2 WHERE user_id = $1", int(user_id), json.dumps(inv, ensure_ascii=False))
 
     async def take_item(self, user_id: int, item_id: str, qty: int = 1) -> Tuple[bool, str]:
         if qty <= 0:
             return False, "❌ Некорректное количество."
-        u = await self.get_user(user_id)
-        if not u:
-            return False, "❌ Профиль не найден."
-        inv = dict(u.get("inventory") or {})
-        have = int(inv.get(item_id, 0))
-        if have < qty:
-            return False, "❌ Недостаточно предметов в инвентаре."
-        rem = have - qty
-        if rem > 0:
-            inv[item_id] = rem
-        else:
-            inv.pop(item_id, None)
-        await self.save_user_fields(user_id, {"inventory": inv})
+        pool = await self.get_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow("SELECT inventory_json FROM users WHERE user_id = $1 FOR UPDATE", int(user_id))
+                if not row:
+                    return False, "❌ Профиль не найден."
+                inv = json.loads(row["inventory_json"] or "{}")
+                have = int(inv.get(item_id, 0))
+                if have < qty:
+                    return False, "❌ Недостаточно предметов в инвентаре."
+                rem = have - qty
+                if rem > 0:
+                    inv[item_id] = rem
+                else:
+                    inv.pop(item_id, None)
+                await conn.execute("UPDATE users SET inventory_json = $2 WHERE user_id = $1", int(user_id), json.dumps(inv, ensure_ascii=False))
         return True, "OK"
 
     def get_inventory_summary(self, user: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -1831,7 +1830,8 @@ class Database:
         houses_map = dict(u.get("houses") or {})
         auto_pity = int(u.get("auto_pity") or 0)
         house_pity = int(u.get("house_pity") or 0)
-        shards = int(u.get("case_shards") or 0)
+        old_shards = int(u.get("case_shards") or 0)
+        shards = old_shards
         rub_comp = 0.0
         drops: List[str] = []
 
@@ -1907,7 +1907,7 @@ class Database:
         await self.add_xp(user_id, 25 * count)
 
         drops_text = "\n".join(f"• {d}" for d in drops)
-        msg = f"📦 Открыто <b>{c_cfg['name']} x{count}</b> (+{shards - int(u.get('case_shards') or 0)} осколков):\n{drops_text}"
+        msg = f"📦 Открыто <b>{c_cfg['name']} x{count}</b> (+{shards - old_shards} осколков):\n{drops_text}"
         return True, msg, drops
 
     async def craft_case_from_shards(self, user_id: int, case_id: str, shards_cost: int) -> Tuple[bool, str]:
@@ -2955,13 +2955,13 @@ class Database:
                         rem_d = max(1, int((cd_until - now + 86399) // 86400))
                         return False, f"❌ Вы уже владели этим лимитированным бизнесом. Повторно купить его можно через <b>{rem_d} дн.</b>"
 
-                    all_rows = await conn.fetch("SELECT user_id, businesses_json FROM users")
+                    all_rows = await conn.fetch("SELECT user_id, businesses_json FROM users FOR UPDATE")
                     for r in all_rows:
                         b_map = json.loads(r["businesses_json"] or "{}")
                         if int(b_map.get(biz_id, 0)) > 0:
                             return False, "❌ Этот лимитированный бизнес уже принадлежит другому игроку."
                     active_auc = await conn.fetchrow(
-                        "SELECT 1 FROM auctions WHERE status = 'active' AND item_type = 'biz' AND item_id = $1",
+                        "SELECT 1 FROM auctions WHERE status = 'active' AND item_type = 'biz' AND item_id = $1 FOR UPDATE",
                         biz_id,
                     )
                     if active_auc:
@@ -2982,7 +2982,8 @@ class Database:
                     SET rub = ROUND((rub - $2)::numeric, 2),
                         businesses_json = $3,
                         biz_levels_json = $4,
-                        biz_acquired_json = $5
+                        biz_acquired_json = $5,
+                        biz_cooldowns_json = $6
                     WHERE user_id = $1
                     """,
                     int(user_id),
@@ -2990,6 +2991,7 @@ class Database:
                     json.dumps(owned, ensure_ascii=False),
                     json.dumps(lvls, ensure_ascii=False),
                     json.dumps(acq, ensure_ascii=False),
+                    json.dumps(cds, ensure_ascii=False),
                 )
         return True, f"🏢 Вы приобрели <b>{cfg['emoji']} {cfg['name']}</b> за <b>{price:,.0f} ₽</b>!"
 
