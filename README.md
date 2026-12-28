@@ -185,48 +185,15 @@ async def tower_grind_loop(c, label):
         await asyncio.sleep(0.35)
     return True
 
-async def farm_tower_and_shop(c):
+async def farm_tower(c):
     if not await open_battle_menu(c):
         log("tower: no battle menu")
         return
     if not await click_part(c, "Башня Испытаний", pause=0.15, wait=0.5):
         return
     await click_part(c, "дань", pause=0.1, wait=0.5)
-
-    await tower_grind_loop(c, "tower_pre")
-
-    if await click_part(c, "Магазин", pause=0.15, wait=0.5):
-        bought = 0
-        same_fail = 0
-        while bought < 200 and same_fail < 2:
-            m = await last_msg(c)
-            b = find_btn(m, "30 энергии") or find_btn(m, "энерг")
-            if not b:
-                break
-            prev_id, prev_txt = m.id, m.text or ""
-            log(f"shop: {b.text}")
-            try:
-                await b.click()
-            except Exception as e:
-                log(f"shop err: {e}")
-                break
-            m2 = await wait_update(c, prev_id, prev_txt, timeout=0.5)
-            t2 = (m2.text or "").lower()
-            if any(k in t2 for k in ("не хватает", "недостаточно", "мало купон", "нет купон")):
-                log("shop: no coupons")
-                break
-            if m2.id == prev_id and (m2.text or "") == prev_txt:
-                same_fail += 1
-            else:
-                same_fail = 0
-                bought += 1
-            await asyncio.sleep(0.1)
-
-        log("shop: exit to tower")
-        if not await click_part(c, "Башня", pause=0.15, wait=0.5):
-            await click_part(c, "Назад", pause=0.15, wait=0.5)
-
-    await tower_grind_loop(c, "tower_post")
+    await tower_grind_loop(c, "tower")
+    log("tower -> campaign")
 
 async def wait_battle_end(c, retry_token, timeout=0.5):
     deadline = asyncio.get_running_loop().time() + timeout
@@ -407,7 +374,7 @@ async def run_all(c):
         c.add_event_handler(on_notice_msg, events.NewMessage(chats=BOT))
 
         async def cycle():
-            await farm_tower_and_shop(c)
+            await farm_tower(c)
             await farm_campaign(c)
             await farm_craft(c)
             return "done"
