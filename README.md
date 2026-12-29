@@ -1,4 +1,4 @@
-import argparse, asyncio, re
+import argparse, asyncio, os, re
 from telethon import TelegramClient, events
 
 BOT = "AniBattleCardsBot"
@@ -205,15 +205,23 @@ async def wait_battle_end(c, retry_token, timeout=0.5):
         m = await last_msg(c)
     return m
 
-async def farm_campaign(c):
+def get_campaign_target(session_name):
+    name = os.path.basename(session_name).lower().replace(".session", "")
+    if name in ("acc1", "pc_acc1"):
+        return "12.", "12-5", name
+    return "11.", "11-3", name
+
+async def farm_campaign(c, session_name):
+    chapter, stage, name = get_campaign_target(session_name)
+    log(f"campaign: {name} -> {stage}")
     if not await open_battle_menu(c):
         log("campaign: no battle menu")
         return
     if not await click_part(c, "Кампания", pause=0.15, wait=0.5):
         return
-    if not await click_part(c, "12.", pause=0.15, wait=0.5):
+    if not await click_part(c, chapter, pause=0.15, wait=0.5):
         return
-    if not await click_part(c, "12-5", pause=0.15, wait=0.5):
+    if not await click_part(c, stage, pause=0.15, wait=0.5):
         return
 
     m0 = await last_msg(c)
@@ -355,7 +363,7 @@ async def farm_craft(c):
             break
         await asyncio.sleep(0.25)
 
-async def run_all(c):
+async def run_all(c, session_name):
     seen_restarts = set()
     for _ in range(MAX_RESTARTS):
         loop = asyncio.get_running_loop()
@@ -375,7 +383,7 @@ async def run_all(c):
 
         async def cycle():
             await farm_tower(c)
-            await farm_campaign(c)
+            await farm_campaign(c, session_name)
             await farm_craft(c)
             return "done"
 
@@ -414,7 +422,7 @@ async def main():
     a = ap.parse_args()
     c = TelegramClient(a.session, a.api_id, a.api_hash)
     await c.start()
-    await run_all(c)
+    await run_all(c, a.session)
     await c.disconnect()
 
 asyncio.run(main())
