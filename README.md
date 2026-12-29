@@ -10,7 +10,7 @@ def log(msg):
 async def last_msg(c):
     return (await c.get_messages(BOT, limit=1))[0]
 
-async def wait_update(c, prev_id, prev_txt, timeout=0.5):
+async def wait_update(c, prev_id, prev_txt, timeout=0.8):
     loop = asyncio.get_running_loop()
     fut = loop.create_future()
 
@@ -36,6 +36,20 @@ def find_btn(m, part):
         for b in row:
             if p in (b.text or "").lower():
                 return b
+    return None
+
+def find_tower_storm_btn(m):
+    patterns = (
+        r"штурм\s*\d+\s*этаж",
+        r"штурм.*этаж",
+        r"штурм",
+    )
+    for pat in patterns:
+        rx = re.compile(pat, re.I)
+        for row in (m.buttons or []):
+            for b in row:
+                if rx.search(b.text or ""):
+                    return b
     return None
 
 def parse_energy_pair(msg):
@@ -117,7 +131,7 @@ async def click_btn_fast(c, b, pause=0.25):
         await asyncio.sleep(pause)
     return True
 
-async def click_btn(c, b, pause=0.1, wait=0.5, msg=None):
+async def click_btn(c, b, pause=0.1, wait=0.6, msg=None):
     prev_id = msg.id if msg else 0
     prev_txt = (msg.text or "") if msg else ""
     ok = await click_btn_fast(c, b, pause=0.0)
@@ -164,34 +178,56 @@ def tower_attempts_left(txt):
 
 async def tower_grind_loop(c, label):
     idle = 0
-    while idle < 3:
+    last_sig = None
+    same_sig_count = 0
+
+    while idle < 5:
         m = await last_msg(c)
         txt = m.text or ""
         left = tower_attempts_left(txt)
         if left == 0:
             log(f"{label}: 0 attempts")
             return False
-        rep = find_btn(m, "Повторный подъём") or find_btn(m, "повторн")
+
+        rep = (
+            find_btn(m, "Повторный подъём")
+            or find_btn(m, "Повторный подъем")
+            or find_btn(m, "повторн")
+        )
         if rep:
             idle = 0
-            await click_btn(c, rep, pause=0.15, wait=0.5, msg=m)
+            sig = msg_sig(m)
+            same_sig_count = same_sig_count + 1 if sig == last_sig else 1
+            last_sig = sig
+            if same_sig_count >= 4:
+                storm = find_tower_storm_btn(m)
+                if storm:
+                    log(f"{label}: repeat stuck -> {storm.text}")
+                    await click_btn(c, storm, pause=0.2, wait=0.8, msg=m)
+                    same_sig_count = 0
+                    continue
+            await click_btn(c, rep, pause=0.2, wait=0.8, msg=m)
             continue
-        storm = find_btn(m, "Штурм") or find_btn(m, "штурм")
+
+        storm = find_tower_storm_btn(m)
         if storm:
             idle = 0
-            await click_btn(c, storm, pause=0.15, wait=0.5, msg=m)
+            same_sig_count = 0
+            log(f"{label}: no repeat -> {storm.text}")
+            await click_btn(c, storm, pause=0.2, wait=0.8, msg=m)
             continue
+
         idle += 1
-        await asyncio.sleep(0.35)
+        await asyncio.sleep(0.4)
     return True
 
 async def farm_tower(c):
     if not await open_battle_menu(c):
         log("tower: no battle menu")
         return
-    if not await click_part(c, "Башня Испытаний", pause=0.15, wait=0.5):
+    if not await click_part(c, "Башня Испытаний", pause=0.15, wait=0.6):
         return
-    await click_part(c, "дань", pause=0.1, wait=0.5)
+    await click_part(c, "дань", pause=0.15, wait=0.6)
     await tower_grind_loop(c, "tower")
     log("tower -> campaign")
 
